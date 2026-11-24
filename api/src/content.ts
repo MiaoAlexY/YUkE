@@ -1,0 +1,191 @@
+// 内容导入：标准 JSON 格式 → 数据库。按 key 增量更新，学生进度不丢。
+// 教研的 Excel / 词卡转写成此格式后导入，格式说明见 data/README.md。
+
+import { tx, type DB } from './db.ts';
+import { parseBlank } from './domain.ts';
+
+export interface SentenceInput {
+  key: string;
+  text: string;
+  translation?: string;
+  explanation?: string;
+  explanationStatus?: 'none' | 'draft' | 'approved';
+}
+
+export interface QuestionInput {
+  key: string;
+  type: 'choice' | 'spelling';
+  stem: string;
+  options?: string[];
+  answer: string;
+  analysis?: string;
+}
+
+export interface WordInput {
+  key: string;
+  headword: string;
+  phonetic?: string;
+  pos?: string;
+  meaning: string;
+  syllables?: string;
+  exampleEn?: string;
+  exampleCn?: string;
+  image?: string;
+  sentences?: SentenceInput[];
+  questions?: QuestionInput[];
+}
+
+export interface ContentFile {
+  textbook: { code: string; name: string };
+  units: { seq: number; title: string; words: WordInput[] }[];
+}
+
+/** 校验内容文件，返回全部问题（空数组 = 通过），相当于导入校验报告 */
+export function validateContent(c: ContentFile): string[] {
+  const errors: string[] = [];
+  const keys = new Set<string>();
+  const seen = (k: string, where: string) => {
+    if (!k) errors.push(`${where}：缺少 key`);
+    else if (keys.has(k)) errors.push(`${where}：key 重复 ${k}`);
+    else keys.add(k);
+  };
+  if (!c?.textbook?.code || !c.textbook.name) errors.push('textbook 缺少 code 或 name');
+  if (!Array.isArray(c?.units) || c.units.length === 0) errors.push('units 为空');
+  for (const u of c?.units ?? []) {
+    const uw = `Unit ${u.seq}`;
+    if (!Number.isInteger(u.seq)) errors.push(`${uw}：seq 必须是整数`);
+    if (!Array.isArray(u.words) || u.words.length === 0) errors.push(`${uw}：words 为空`);
+    for (const w of u.words ?? []) {
+      const ww = `${uw} / ${w.headword ?? w.key}`;
+      seen(w.key, ww);
+      if (!w.headword) errors.push(`${ww}：缺少 headword`);
+      if (!w.meaning) errors.push(`${ww}：缺少 meaning`);
+      if (w.syllables && w.syllables.replace(/-/g, '').toLowerCase() !== w.headword?.replace(/\s/g, '').toLowerCase()) {
+        errors.push(`${ww}：音节 ${w.syllables} 去掉连字符后与单词不一致`);
+      }
+      for (const s of w.sentences ?? []) {
+        seen(s.key, `${ww} 原句`);
+        try {
+          parseBlank(s.text);
+        } catch {
+          errors.push(`${ww} 原句 ${s.key}：缺少 [[目标词]] 挖空标记`);
+        }
+      }
+      for (const q of w.questions ?? []) {
+        seen(q.key, `${ww} 真题`);
+        if (q.type !== 'choice' && q.type !== 'spelling') errors.push(`${ww} 真题 ${q.key}：type 只能是 choice 或 spelling`);
+        if (q.type === 'choice' && (!q.options || q.options.length < 2 || !q.options.includes(q.answer))) {
+          errors.push(`${ww} 真题 ${q.key}：选择题须有 options 且包含 answer`);
+        }
+      }
+    }
+  }
+  return errors;
+}
+
+export interface ImportStats {
+  units: number;
+  words: number;
+  sentences: number;
+  questions: number;
+}
+
+export function importContent(db: DB, c: ContentFile): ImportStats {
+  const errors = validateContent(c);
+  if (errors.length) throw new Error(`内容校验未通过：\n- ${errors.join('\n- ')}`);
+
+  return tx(db, () => {
+    db.prepare(
+      `INSERT INTO textbook (code, name) VALUES (?, ?)
+       ON CONFLICT(code) DO UPDATE SET name = excluded.name, content_version = content_version + 1`,
+    ).run(c.textbook.code, c.textbook.name);
+    const tb = db.prepare('SELECT id FROM textbook WHERE code = ?').get(c.textbook.code) as { id: number };
+
+    const upUnit = db.prepare(
+      `INSERT INTO unit (textbook_id, seq, title) VALUES (?, ?, ?)
+       ON CONFLICT(textbook_id, seq) DO UPDATE SET title = excluded.title RETURNING id`,
+    );
+    const upWord = db.prepare(
+      `INSERT INTO word (key, unit_id, seq, headword, phonetic, pos, meaning, syllables, example_en, example_cn, image_url)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(key) DO UPDATE SET unit_id = excluded.unit_id, seq = excluded.seq, headword = excluded.headword,
+         phonetic = excluded.phonetic, pos = excluded.pos, meaning = excluded.meaning, syllables = excluded.syllables,
+         example_en = excluded.example_en, example_cn = excluded.example_cn, image_url = excluded.image_url
+       RETURNING id`,
+    );
+    // 已审核的讲解不被导入覆盖，除非新文件也给出了讲解；原句文本改了而没给讲解时清空旧讲解，避免讲解对不上句子
+    const upSentence = db.prepare(
+      `INSERT INTO sentence (key, word_id, text, translation, explanation, explanation_status)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(key) DO UPDATE SET word_id = excluded.word_id, text = excluded.text, translation = excluded.translation,
+         explanation = CASE WHEN excluded.explanation IS NOT NULL THEN excluded.explanation
+                            WHEN sentence.text = excluded.text THEN sentence.explanation ELSE NULL END,
+         explanation_status = CASE WHEN excluded.explanation IS NOT NULL THEN excluded.explanation_status
+                                   WHEN sentence.text = excluded.text THEN sentence.explanation_status ELSE 'none' END`,
+    );
+    const upQuestion = db.prepare(
+      `INSERT INTO question (key, word_id, type, stem, options, answer, analysis) VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(key) DO UPDATE SET word_id = excluded.word_id, type = excluded.type, stem = excluded.stem,
+         options = excluded.options, answer = excluded.answer, analysis = excluded.analysis`,
+    );
+
+    const stats: ImportStats = { units: 0, words: 0, sentences: 0, questions: 0 };
+    for (const u of c.units) {
+      const unit = upUnit.get(tb.id, u.seq, u.title) as { id: number };
+      stats.units++;
+      u.words.forEach((w, i) => {
+        const word = upWord.get(
+          w.key, unit.id, i + 1, w.headword, w.phonetic ?? null, w.pos ?? null, w.meaning,
+          w.syllables ?? null, w.exampleEn ?? null, w.exampleCn ?? null, w.image ?? null,
+        ) as { id: number };
+        stats.words++;
+        for (const s of w.sentences ?? []) {
+          const status = s.explanation ? (s.explanationStatus ?? 'draft') : 'none';
+          upSentence.run(s.key, word.id, s.text, s.translation ?? null, s.explanation ?? null, status);
+          stats.sentences++;
+        }
+        for (const q of w.questions ?? []) {
+          upQuestion.run(q.key, word.id, q.type, q.stem, q.options ? JSON.stringify(q.options) : null, q.answer, q.analysis ?? null);
+          stats.questions++;
+        }
+      });
+    }
+    return stats;
+  });
+}
+
+/** 从数据库导出一本教材的全部内容（与导入格式一致，可编辑后重新导入） */
+export function exportContent(db: DB, code: string): ContentFile | null {
+  const tb = db.prepare('SELECT id, code, name FROM textbook WHERE code = ?').get(code) as
+    { id: number; code: string; name: string } | undefined;
+  if (!tb) return null;
+  const opt = <T>(v: T | null): T | undefined => (v == null ? undefined : v);
+  const units = db.prepare('SELECT id, seq, title FROM unit WHERE textbook_id = ? ORDER BY seq').all(tb.id) as
+    { id: number; seq: number; title: string }[];
+  const wordsOf = db.prepare('SELECT * FROM word WHERE unit_id = ? ORDER BY seq');
+  const sentencesOf = db.prepare('SELECT * FROM sentence WHERE word_id = ? ORDER BY id');
+  const questionsOf = db.prepare('SELECT * FROM question WHERE word_id = ? ORDER BY id');
+  return {
+    textbook: { code: tb.code, name: tb.name },
+    units: units.map((u) => ({
+      seq: u.seq,
+      title: u.title,
+      words: (wordsOf.all(u.id) as Record<string, string | number | null>[]).map((w) => ({
+        key: String(w.key), headword: String(w.headword), phonetic: opt(w.phonetic as string | null),
+        pos: opt(w.pos as string | null), meaning: String(w.meaning), syllables: opt(w.syllables as string | null),
+        exampleEn: opt(w.example_en as string | null), exampleCn: opt(w.example_cn as string | null),
+        image: opt(w.image_url as string | null),
+        sentences: (sentencesOf.all(w.id) as Record<string, string | null>[]).map((s) => ({
+          key: String(s.key), text: String(s.text), translation: opt(s.translation),
+          explanation: opt(s.explanation),
+          explanationStatus: s.explanation ? (s.explanation_status as 'draft' | 'approved') : undefined,
+        })),
+        questions: (questionsOf.all(w.id) as Record<string, string | null>[]).map((q) => ({
+          key: String(q.key), type: q.type as 'choice' | 'spelling', stem: String(q.stem),
+          options: q.options ? (JSON.parse(q.options) as string[]) : undefined, answer: String(q.answer),
+          analysis: opt(q.analysis),
+        })),
+      })),
+    })),
+  };
+}

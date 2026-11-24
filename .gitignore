@@ -1,0 +1,7 @@
+node_modules/
+api/data/
+*.db
+*.db-shm
+*.db-wal
+review.json
+.env

@@ -1,0 +1,44 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  addDays, answerMatches, groupRange, groupSizes, localDate, nextReview, parseBlank, streak,
+} from '../src/domain.ts';
+
+test('分组：53 词按 chunk 与 even 两种口径切分', () => {
+  assert.deepEqual(groupSizes(53, 14, 'chunk'), [14, 14, 14, 11]);
+  assert.deepEqual(groupSizes(53, 14, 'even'), [14, 13, 13, 13]);
+  assert.deepEqual(groupSizes(56, 14, 'chunk'), [14, 14, 14, 14]);
+  assert.deepEqual(groupSizes(0, 14, 'chunk'), []);
+  assert.deepEqual(groupRange([14, 14, 14, 11], 3), [42, 53]);
+  assert.throws(() => groupRange([14], 1));
+});
+
+test('日期按上海时区计算', () => {
+  // UTC 16:30 已是上海次日 00:30
+  assert.equal(localDate(new Date('2026-11-18T16:30:00Z'), 'Asia/Shanghai'), '2026-11-19');
+  assert.equal(addDays('2026-12-31', 1), '2027-01-01');
+});
+
+test('复习调度：答对进阶，答错回到第一档，走完即掌握', () => {
+  const iv = [1, 2, 4];
+  assert.deepEqual(nextReview(0, true, '2026-11-19', iv), { stage: 1, dueDate: '2026-11-21' });
+  assert.deepEqual(nextReview(2, false, '2026-11-19', iv), { stage: 0, dueDate: '2026-11-20' });
+  assert.deepEqual(nextReview(2, true, '2026-11-19', iv), { stage: 3, dueDate: null });
+});
+
+test('答案模糊匹配：大小写、空白与引号', () => {
+  assert.ok(answerMatches('  Grammar ', 'grammar'));
+  assert.ok(answerMatches('don’t  know', "don't know"));
+  assert.ok(!answerMatches('grammer', 'grammar'));
+});
+
+test('连续打卡天数', () => {
+  assert.equal(streak(['2026-11-17', '2026-11-18', '2026-11-19'], '2026-11-19'), 3);
+  assert.equal(streak(['2026-11-17', '2026-11-18'], '2026-11-19'), 2); // 今天还没打卡，不断签
+  assert.equal(streak(['2026-11-16'], '2026-11-19'), 0);
+});
+
+test('解析挖空标记', () => {
+  assert.deepEqual(parseBlank('We [[discovered]] it.'), { before: 'We ', answer: 'discovered', after: ' it.' });
+  assert.throws(() => parseBlank('no marker'));
+});

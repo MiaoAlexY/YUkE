@@ -1,0 +1,73 @@
+# 课屿 MVP
+
+初中英语单词学习 App 的 MVP 试用版，范围是单词主路径的最小闭环：分组学习（音节、图文点读、英音 / 美音）、逐词练习（选、拆、拼、写，含助拼键盘）、课外原句与预生成 AI 讲解、真题与错题本、打卡、艾宾浩斯复习、账号注销。
+
+需求与选型见 [docs/](docs/)。MVP 相对技术方案的简化：后端用 Node + SQLite 单进程，不上 MySQL、Redis、云服务；发音用系统 TTS；网页版（PWA）先行。
+
+| 目录 | 内容 |
+| --- | --- |
+| `api/` | 后端：Node 24 + Fastify + SQLite（`node:sqlite`），同时托管网页版 |
+| `app/` | 学生端：Flutter 3.50（网页 / Android / iOS 同一套代码） |
+| `data/` | 内容数据与格式说明，见 [data/README.md](data/README.md) |
+
+## 环境
+
+- Node.js 24 及以上
+- Flutter SDK 在 `C:\src\flutter`。国内网络需先设置镜像：
+
+```bash
+export PATH="/c/src/flutter/bin:$PATH"
+export PUB_HOSTED_URL=https://pub.flutter-io.cn FLUTTER_STORAGE_BASE_URL=https://storage.flutter-io.cn
+```
+
+## 编译与启动
+
+在项目根目录打开 PowerShell：
+
+```powershell
+.\build.ps1 -Start     # 编译网页版并启动服务（首次会自动导入示例内容）
+.\build.ps1            # 只编译
+.\build.ps1 -Test      # 先跑全部测试再编译
+```
+
+如果提示"禁止运行脚本"，改用 `powershell -ExecutionPolicy Bypass -File .\build.ps1 -Start`。脚本会自动设置 Flutter 路径与国内镜像。
+
+手动编译的等价命令：
+
+```bash
+cd app && flutter build web --release --no-web-resources-cdn && cd ..   # 构建网页版
+cd api && npm install
+npm run import -- ../data/content/sample.json                          # 首次导入内容
+npm start                                                              # 默认端口 3000
+```
+
+同一局域网的平板和手机用浏览器打开 `http://<这台电脑的 IP>:3000`：
+
+- iPad / iPhone：Safari 打开后点「分享 → 添加到主屏幕」，之后从桌面图标全屏打开。
+- 安卓：Chrome 打开后选「添加到主屏幕」或「安装应用」。
+
+可配置项（环境变量）：`PORT`、`DB_PATH`（默认 `data/keyu.db`）、`ADMIN_PASSWORD`（管理页密码）、`GROUP_SIZE`（默认 14）、`GROUP_MODE`（`chunk`：14+14+14+11；`even`：14+13+13+13）、`REVIEW_INTERVALS`（默认 `1,2,4,7,15` 天）。分组口径与复习间隔待产品确认，所以做成了可配。
+
+## 管理页与试用数据
+
+`.\build.ps1 -Start` 会打印管理页地址 `http://<IP>:3000/admin` 和密码。密码来自环境变量 `ADMIN_PASSWORD`，没设置时脚本随机生成一个，只在本次运行有效；直接 `npm start` 且没设置时管理功能关闭。
+
+- **内容导入**：下载模板或导出现有内容，Excel 改完上传，先校验再导入。格式见 [data/README.md](data/README.md)。
+- **试用数据**：学习流程每完成一步记录一次用时和对错。管理页显示：学完一组的用时（中位数）、完成率、各步骤平均用时与正确率、没学完就离开时停在哪一步、错误率最高的词、每位学生的学习情况。单步超过 5 分钟视为离开，不计入平均。原始记录可导出 CSV，用 Excel 直接打开。
+- 学生注销账号时，其埋点记录一并删除。
+
+## 开发
+
+```bash
+cd api && npm test && npm run typecheck     # 后端单测与类型检查
+cd app && flutter analyze && flutter test   # 学生端静态检查与流程测试
+cd app && flutter run -d chrome --dart-define=API_BASE=http://localhost:3000   # 前端调试
+```
+
+## 已知限制
+
+- 网页版首次加载约 5 MB（引擎加内置中文字体），之后走浏览器缓存。
+- iOS 上自动发音要等学生第一次点击后才生效（Safari 限制），点发音按钮不受影响。
+- 学到一半退出，进度按步保存在服务端，下次从同一步继续；同一步里已经做了一半的操作（如拼了几个字母）不保存。
+- 正式 iOS 包须用 Mac（或云端 macOS 构建）与苹果开发者账号；Android APK 须先装 Android SDK。
+- 试用服务器若放到公网：中国大陆服务器须先做 ICP 备案，并配置 HTTPS。

@@ -1,0 +1,231 @@
+// Excel ↔ 内容格式。教研用 Excel 编辑词书，导入前转成 ContentFile 再走统一校验。
+//
+// 工作表：
+//   教材：     代码 | 名称（第 2 行）
+//   单词：     单元序号 | 单元名称 | 词条编号 | 单词 | 音标 | 词性 | 释义 | 音节 | 例句 | 例句翻译 | 图片
+//   课外原句： 单元序号 | 单词 | 原句编号 | 原句 | 翻译 | AI讲解 | 审核状态
+//   真题：     单元序号 | 单词 | 题目编号 | 题型 | 题干 | 选项A | 选项B | 选项C | 选项D | 答案 | 解析
+// 编号列可留空，留空时按顺序自动生成；已有学生使用后，建议保留编号不要改，否则进度和错题可能对不上。
+
+import ExcelJS from 'exceljs';
+import type { ContentFile, QuestionInput, SentenceInput, WordInput } from './content.ts';
+
+const SHEETS = {
+  textbook: { name: '教材', columns: ['代码', '名称'] },
+  words: { name: '单词', columns: ['单元序号', '单元名称', '词条编号', '单词', '音标', '词性', '释义', '音节', '例句', '例句翻译', '图片'] },
+  sentences: { name: '课外原句', columns: ['单元序号', '单词', '原句编号', '原句', '翻译', 'AI讲解', '审核状态'] },
+  questions: { name: '真题', columns: ['单元序号', '单词', '题目编号', '题型', '题干', '选项A', '选项B', '选项C', '选项D', '答案', '解析'] },
+} as const;
+
+const NOTES: Record<string, string> = {
+  '词条编号': '可留空自动生成；学生开始使用后不要再改',
+  '音节': '用连字符分隔，例：com-pu-ter；去掉连字符须与单词一致',
+  '原句': '用 [[ ]] 标出目标词在句中的实际词形，即挖空处，例：We [[used]] it.',
+  '审核状态': '通过 / 草稿；只有「通过」的 AI 讲解展示给学生',
+  '题型': '选择 / 拼写',
+  '答案': '选择题填 A–D 或选项原文；拼写题填单词',
+  '单词': '与「单词」表中同一单元的单词一致',
+  '图片': '图片网址，须原创或已授权',
+};
+
+// ---------- 导出 ----------
+
+export async function contentToXlsx(c: ContentFile): Promise<Buffer> {
+  const wb = new ExcelJS.Workbook();
+  wb.creator = '课屿';
+
+  const sheet = (def: { name: string; columns: readonly string[] }, widths: number[]) => {
+    const ws = wb.addWorksheet(def.name, { views: [{ state: 'frozen', ySplit: 1 }] });
+    ws.columns = def.columns.map((header, i) => ({ header, width: widths[i] ?? 14 }));
+    const head = ws.getRow(1);
+    head.font = { bold: true };
+    head.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD9F2EE' } };
+    def.columns.forEach((h, i) => {
+      if (NOTES[h]) head.getCell(i + 1).note = NOTES[h];
+    });
+    return ws;
+  };
+
+  sheet(SHEETS.textbook, [20, 40]).addRow([c.textbook.code, c.textbook.name]);
+
+  const ws = sheet(SHEETS.words, [9, 24, 22, 16, 18, 8, 18, 16, 40, 30, 30]);
+  const ss = sheet(SHEETS.sentences, [9, 16, 24, 50, 36, 60, 10]);
+  const qs = sheet(SHEETS.questions, [9, 16, 24, 8, 50, 14, 14, 14, 14, 10, 40]);
+  for (const u of c.units) {
+    for (const w of u.words) {
+      ws.addRow([u.seq, u.title, w.key, w.headword, w.phonetic, w.pos, w.meaning, w.syllables, w.exampleEn, w.exampleCn, w.image]);
+      for (const s of w.sentences ?? []) {
+        ss.addRow([u.seq, w.headword, s.key, s.text, s.translation, s.explanation,
+          s.explanation ? (s.explanationStatus === 'approved' ? '通过' : '草稿') : undefined]);
+      }
+      for (const q of w.questions ?? []) {
+        const opts = q.options ?? [];
+        const letter = q.type === 'choice' ? 'ABCDEFGH'[opts.indexOf(q.answer)] : undefined;
+        qs.addRow([u.seq, w.headword, q.key, q.type === 'choice' ? '选择' : '拼写', q.stem,
+          opts[0], opts[1], opts[2], opts[3], letter ?? q.answer, q.analysis]);
+      }
+    }
+  }
+  for (const s of [ss, qs, ws]) s.eachRow((row) => (row.alignment = { wrapText: true, vertical: 'top' }));
+  return Buffer.from(await wb.xlsx.writeBuffer());
+}
+
+// ---------- 导入 ----------
+
+export interface XlsxParseResult {
+  content: ContentFile | null;
+  errors: string[];
+}
+
+function cellText(row: ExcelJS.Row, col: number): string {
+  const cell = row.getCell(col);
+  if (cell.value == null) return '';
+  return (cell.text ?? '').trim();
+}
+
+/** 按表头名称取列，列顺序可以调整 */
+function readSheet(wb: ExcelJS.Workbook, def: { name: string; columns: readonly string[] }, errors: string[], required: boolean) {
+  const ws = wb.getWorksheet(def.name);
+  if (!ws) {
+    if (required) errors.push(`缺少工作表「${def.name}」`);
+    return [];
+  }
+  const header = ws.getRow(1);
+  const colOf = new Map<string, number>();
+  header.eachCell((cell, col) => colOf.set(String(cell.text ?? '').trim(), col));
+  const missing = def.columns.filter((c) => !colOf.has(c));
+  if (missing.length) {
+    errors.push(`工作表「${def.name}」缺少列：${missing.join('、')}`);
+    return [];
+  }
+  const rows: { line: number; get: (col: string) => string }[] = [];
+  ws.eachRow((row, line) => {
+    if (line === 1) return;
+    const get = (col: string) => cellText(row, colOf.get(col)!);
+    if (def.columns.every((c) => get(c) === '')) return; // 跳过空行
+    rows.push({ line, get });
+  });
+  return rows;
+}
+
+const slug = (s: string) => s.toLowerCase().trim().replace(/\s+/g, '_');
+
+export async function xlsxToContent(buf: Buffer): Promise<XlsxParseResult> {
+  const errors: string[] = [];
+  const wb = new ExcelJS.Workbook();
+  try {
+    await wb.xlsx.load(buf as unknown as ArrayBuffer);
+  } catch {
+    return { content: null, errors: ['无法读取文件，请确认是 .xlsx 格式（Excel 2007 及以上）'] };
+  }
+
+  const tbRows = readSheet(wb, SHEETS.textbook, errors, true);
+  const code = tbRows[0]?.get('代码') ?? '';
+  const name = tbRows[0]?.get('名称') ?? '';
+  if (tbRows.length && (!code || !name)) errors.push('「教材」表第 2 行须填写代码和名称');
+  if (code && !/^[a-z0-9-]+$/i.test(code)) errors.push('教材代码只能用字母、数字和连字符，例：pep-g9a');
+
+  // 单词
+  const units = new Map<number, { title: string; words: WordInput[] }>();
+  const wordIndex = new Map<string, WordInput>(); // 「单元序号|单词」→ 词条
+  for (const r of readSheet(wb, SHEETS.words, errors, true)) {
+    const where = `「单词」第 ${r.line} 行`;
+    const seq = Number(r.get('单元序号'));
+    if (!Number.isInteger(seq) || seq <= 0) {
+      errors.push(`${where}：单元序号须为正整数`);
+      continue;
+    }
+    const title = r.get('单元名称');
+    let unit = units.get(seq);
+    if (!unit) {
+      unit = { title: title || `Unit ${seq}`, words: [] };
+      units.set(seq, unit);
+    } else if (title && title !== unit.title) {
+      errors.push(`${where}：单元 ${seq} 的单元名称与前面不一致（${title} / ${unit.title}）`);
+    }
+    const headword = r.get('单词');
+    const word: WordInput = {
+      key: r.get('词条编号') || `${code}-u${seq}-${slug(headword)}`,
+      headword,
+      phonetic: r.get('音标') || undefined,
+      pos: r.get('词性') || undefined,
+      meaning: r.get('释义'),
+      syllables: r.get('音节') || undefined,
+      exampleEn: r.get('例句') || undefined,
+      exampleCn: r.get('例句翻译') || undefined,
+      image: r.get('图片') || undefined,
+      sentences: [],
+      questions: [],
+    };
+    if (!headword) errors.push(`${where}：缺少单词`);
+    if (!word.meaning) errors.push(`${where}：缺少释义`);
+    const ref = `${seq}|${headword.toLowerCase()}`;
+    if (headword && wordIndex.has(ref)) errors.push(`${where}：单元 ${seq} 中单词 ${headword} 重复`);
+    wordIndex.set(ref, word);
+    unit.words.push(word);
+  }
+
+  const findWord = (r: { get: (c: string) => string }, where: string): WordInput | undefined => {
+    const w = wordIndex.get(`${Number(r.get('单元序号'))}|${r.get('单词').toLowerCase()}`);
+    if (!w) errors.push(`${where}：在「单词」表的单元 ${r.get('单元序号')} 中找不到单词 ${r.get('单词')}`);
+    return w;
+  };
+
+  // 课外原句
+  for (const r of readSheet(wb, SHEETS.sentences, errors, false)) {
+    const where = `「课外原句」第 ${r.line} 行`;
+    const w = findWord(r, where);
+    if (!w) continue;
+    const explanation = r.get('AI讲解') || undefined;
+    const status = r.get('审核状态');
+    if (status && status !== '通过' && status !== '草稿') errors.push(`${where}：审核状态只能填「通过」或「草稿」`);
+    const s: SentenceInput = {
+      key: r.get('原句编号') || `${w.key}-s${w.sentences!.length + 1}`,
+      text: r.get('原句'),
+      translation: r.get('翻译') || undefined,
+      explanation,
+      explanationStatus: explanation ? (status === '通过' ? 'approved' : 'draft') : undefined,
+    };
+    if (!/\[\[.+?\]\]/.test(s.text)) errors.push(`${where}：原句须用 [[ ]] 标出挖空的目标词`);
+    w.sentences!.push(s);
+  }
+
+  // 真题
+  for (const r of readSheet(wb, SHEETS.questions, errors, false)) {
+    const where = `「真题」第 ${r.line} 行`;
+    const w = findWord(r, where);
+    if (!w) continue;
+    const typeText = r.get('题型');
+    const type = typeText === '选择' ? 'choice' : typeText === '拼写' ? 'spelling' : null;
+    if (!type) {
+      errors.push(`${where}：题型只能填「选择」或「拼写」`);
+      continue;
+    }
+    const q: QuestionInput = {
+      key: r.get('题目编号') || `${w.key}-q${w.questions!.length + 1}`,
+      type,
+      stem: r.get('题干'),
+      answer: r.get('答案'),
+      analysis: r.get('解析') || undefined,
+    };
+    if (!q.stem) errors.push(`${where}：缺少题干`);
+    if (type === 'choice') {
+      q.options = ['选项A', '选项B', '选项C', '选项D'].map((c) => r.get(c)).filter(Boolean);
+      const letter = /^[A-Da-d]$/.test(q.answer) ? 'ABCD'.indexOf(q.answer.toUpperCase()) : -1;
+      if (letter >= 0) q.answer = q.options[letter] ?? '';
+      if (q.options.length < 2) errors.push(`${where}：选择题至少要两个选项`);
+      else if (!q.options.includes(q.answer)) errors.push(`${where}：答案须为 A–D 或与某个选项原文一致`);
+    } else if (!q.answer) {
+      errors.push(`${where}：缺少答案`);
+    }
+    w.questions!.push(q);
+  }
+
+  if (units.size === 0 && !errors.some((e) => e.includes('「单词」'))) errors.push('「单词」表没有内容');
+
+  const content: ContentFile = {
+    textbook: { code, name },
+    units: [...units.entries()].sort(([a], [b]) => a - b).map(([seq, u]) => ({ seq, title: u.title, words: u.words })),
+  };
+  return { content, errors };
+}

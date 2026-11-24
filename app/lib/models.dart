@@ -1,0 +1,177 @@
+// 与后端接口对应的数据类型。
+
+enum Accent { us, uk }
+
+class Me {
+  Me({required this.nickname, required this.accent, required this.streak, required this.checkedInToday,
+      required this.learnedWords, required this.dueReviews, required this.wrongQuestions});
+  final String nickname;
+  final Accent accent;
+  final int streak;
+  final bool checkedInToday;
+  final int learnedWords;
+  final int dueReviews;
+  final int wrongQuestions;
+
+  factory Me.fromJson(Map<String, dynamic> j) {
+    final u = j['user'] as Map<String, dynamic>;
+    final s = j['stats'] as Map<String, dynamic>;
+    return Me(
+      nickname: u['nickname'] as String,
+      accent: u['accent'] == 'uk' ? Accent.uk : Accent.us,
+      streak: s['streak'] as int,
+      checkedInToday: s['checkedInToday'] as bool,
+      learnedWords: s['learnedWords'] as int,
+      dueReviews: s['dueReviews'] as int,
+      wrongQuestions: s['wrongQuestions'] as int,
+    );
+  }
+}
+
+class UnitSummary {
+  UnitSummary(this.id, this.seq, this.title, this.wordCount, this.groupCount, this.completedGroups);
+  final int id, seq, wordCount, groupCount, completedGroups;
+  final String title;
+  factory UnitSummary.fromJson(Map<String, dynamic> j) => UnitSummary(j['id'] as int, j['seq'] as int,
+      j['title'] as String, j['wordCount'] as int, j['groupCount'] as int, j['completedGroups'] as int);
+}
+
+class Textbook {
+  Textbook(this.id, this.name, this.units);
+  final int id;
+  final String name;
+  final List<UnitSummary> units;
+  factory Textbook.fromJson(Map<String, dynamic> j) => Textbook(j['id'] as int, j['name'] as String,
+      (j['units'] as List).map((e) => UnitSummary.fromJson(e as Map<String, dynamic>)).toList());
+}
+
+class GroupInfo {
+  GroupInfo(this.index, this.size, this.completed, this.unlocked, this.preview, [this.percent]);
+  final int index, size;
+  final bool completed, unlocked;
+  final List<String> preview;
+
+  /// 学到一半时的完成百分比，未开始或已完成为 null
+  final int? percent;
+  bool get inProgress => percent != null;
+  factory GroupInfo.fromJson(Map<String, dynamic> j) => GroupInfo(j['index'] as int, j['size'] as int,
+      j['completed'] as bool, j['unlocked'] as bool, (j['preview'] as List).cast<String>(), j['percent'] as int?);
+}
+
+class UnitGroups {
+  UnitGroups(this.unitId, this.title, this.groups);
+  final int unitId;
+  final String title;
+  final List<GroupInfo> groups;
+  factory UnitGroups.fromJson(Map<String, dynamic> j) {
+    final u = j['unit'] as Map<String, dynamic>;
+    return UnitGroups(u['id'] as int, u['title'] as String,
+        (j['groups'] as List).map((e) => GroupInfo.fromJson(e as Map<String, dynamic>)).toList());
+  }
+}
+
+class Word {
+  Word({required this.id, required this.headword, this.phonetic, this.pos, required this.meaning,
+      required this.syllables, this.exampleEn, this.exampleCn, this.image, required this.choices});
+  final int id;
+  final String headword, meaning;
+  final String? phonetic, pos, exampleEn, exampleCn, image;
+  final List<String> syllables, choices;
+
+  factory Word.fromJson(Map<String, dynamic> j) => Word(
+        id: j['id'] as int,
+        headword: j['headword'] as String,
+        phonetic: j['phonetic'] as String?,
+        pos: j['pos'] as String?,
+        meaning: j['meaning'] as String,
+        syllables: (j['syllables'] as List).cast<String>(),
+        exampleEn: j['exampleEn'] as String?,
+        exampleCn: j['exampleCn'] as String?,
+        image: j['image'] as String?,
+        choices: (j['choices'] as List).cast<String>(),
+      );
+}
+
+class Sentence {
+  Sentence(this.id, this.wordId, this.before, this.answer, this.after, this.translation, this.explanation);
+  final int id, wordId;
+  final String before, answer, after;
+  final String? translation, explanation;
+  String get full => '$before$answer$after';
+  factory Sentence.fromJson(Map<String, dynamic> j) => Sentence(j['id'] as int, j['wordId'] as int,
+      j['before'] as String, j['answer'] as String, j['after'] as String, j['translation'] as String?,
+      j['explanation'] as String?);
+}
+
+class Question {
+  Question(this.id, this.wordId, this.type, this.stem, this.options);
+  final int id, wordId;
+  final String type, stem;
+  final List<String>? options;
+  bool get isChoice => type == 'choice';
+  factory Question.fromJson(Map<String, dynamic> j) => Question(j['id'] as int, j['wordId'] as int,
+      j['type'] as String, j['stem'] as String, (j['options'] as List?)?.cast<String>());
+}
+
+class WrongQuestion extends Question {
+  WrongQuestion(super.id, super.wordId, super.type, super.stem, super.options, this.headword, this.wrongCount);
+  final String headword;
+  final int wrongCount;
+  factory WrongQuestion.fromJson(Map<String, dynamic> j) => WrongQuestion(j['id'] as int, j['wordId'] as int,
+      j['type'] as String, j['stem'] as String, (j['options'] as List?)?.cast<String>(), j['headword'] as String,
+      j['wrongCount'] as int);
+}
+
+/// 学到一半的进度：下次打开时从 step 继续
+class Resume {
+  Resume(this.step, this.stepCount, this.correct, this.answered);
+  final int step, stepCount, correct, answered;
+  factory Resume.fromJson(Map<String, dynamic> j) =>
+      Resume(j['step'] as int, j['stepCount'] as int, j['correct'] as int, j['answered'] as int);
+}
+
+class GroupContent {
+  GroupContent(this.unitId, this.unitTitle, this.index, this.total, this.words, this.sentences, this.questions,
+      [this.resume]);
+  final int unitId, index, total;
+  final String unitTitle;
+  final List<Word> words;
+  final List<Sentence> sentences;
+  final List<Question> questions;
+  final Resume? resume;
+  factory GroupContent.fromJson(Map<String, dynamic> j) {
+    final u = j['unit'] as Map<String, dynamic>;
+    return GroupContent(
+      u['id'] as int,
+      u['title'] as String,
+      j['index'] as int,
+      j['total'] as int,
+      (j['words'] as List).map((e) => Word.fromJson(e as Map<String, dynamic>)).toList(),
+      (j['sentences'] as List).map((e) => Sentence.fromJson(e as Map<String, dynamic>)).toList(),
+      (j['questions'] as List).map((e) => Question.fromJson(e as Map<String, dynamic>)).toList(),
+      j['resume'] == null ? null : Resume.fromJson(j['resume'] as Map<String, dynamic>),
+    );
+  }
+}
+
+class AnswerResult {
+  AnswerResult(this.correct, this.answer, this.analysis);
+  final bool correct;
+  final String answer;
+  final String? analysis;
+  factory AnswerResult.fromJson(Map<String, dynamic> j) =>
+      AnswerResult(j['correct'] as bool, j['answer'] as String, j['analysis'] as String?);
+}
+
+class CompleteResult {
+  CompleteResult(this.streak, this.nextIndex);
+  final int streak;
+  final int? nextIndex;
+  factory CompleteResult.fromJson(Map<String, dynamic> j) => CompleteResult(j['streak'] as int, j['nextIndex'] as int?);
+}
+
+/// 填空与拼写的模糊匹配，与后端规则一致：忽略大小写、首尾空白、多余空格与弯引号差异
+String normalizeAnswer(String s) =>
+    s.trim().toLowerCase().replaceAll(RegExp('[‘’]'), "'").replaceAll(RegExp(r'\s+'), ' ');
+
+bool answerMatches(String input, String expected) => normalizeAnswer(input) == normalizeAnswer(expected);

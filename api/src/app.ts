@@ -1,0 +1,414 @@
+// HTTP 接口。MVP 范围：单词主路径最小闭环（分组学习、练习、原句填空、真题与错题本、打卡、复习）。
+
+import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
+import compress from '@fastify/compress';
+import cors from '@fastify/cors';
+import fastifyStatic from '@fastify/static';
+import { randomBytes } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { tx, type DB } from './db.ts';
+import { config as defaultConfig } from './config.ts';
+import { registerAdmin } from './admin.ts';
+import { KIND_LABEL } from './report.ts';
+import {
+  answerMatches, firstReview, groupRange, groupSizes, localDate, nextReview, parseBlank, streak,
+} from './domain.ts';
+
+type Config = typeof defaultConfig;
+
+interface WordRow {
+  id: number; key: string; unit_id: number; seq: number; headword: string; phonetic: string | null;
+  pos: string | null; meaning: string; syllables: string | null; example_en: string | null;
+  example_cn: string | null; image_url: string | null;
+}
+interface User { id: number; nickname: string; accent: 'us' | 'uk' }
+
+import { HttpError, intParam } from './errors.ts';
+
+function shuffle<T>(arr: T[]): T[] {
+  const a = [...arr];
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
+export function buildApp(db: DB, cfg: Config = defaultConfig, now: () => Date = () => new Date()): FastifyInstance {
+  const app = Fastify({ logger: process.env.NODE_ENV !== 'test' });
+  const today = () => localDate(now(), cfg.timeZone);
+
+  app.register(cors, { origin: true });
+  // 网页版引擎与字体约 12.7 MB，gzip 后约 5 MB；wasm 默认不在压缩类型里，单独加上
+  app.register(compress, {
+    threshold: 1024,
+    customTypes: /^(text\/|application\/(javascript|json|wasm)|font\/|application\/font)/,
+  });
+
+  app.setErrorHandler((err: Error & { statusCode?: number; validation?: unknown }, _req, reply) => {
+    const status = err.statusCode ?? 500;
+    if (status >= 500) app.log.error(err);
+    reply.status(status).send({ error: status >= 500 ? '服务器内部错误' : err.message });
+  });
+
+  // ---------- 鉴权 ----------
+  const userStmt = db.prepare('SELECT id, nickname, accent FROM app_user WHERE token = ?');
+  function auth(req: FastifyRequest): User {
+    const m = /^Bearer (.+)$/.exec(req.headers.authorization ?? '');
+    const user = m ? (userStmt.get(m[1]) as User | undefined) : undefined;
+    if (!user) throw new HttpError(401, '请先登录');
+    return user;
+  }
+
+  // ---------- 内容查询 ----------
+  const unitWords = (unitId: number) =>
+    db.prepare('SELECT * FROM word WHERE unit_id = ? ORDER BY seq').all(unitId) as unknown as WordRow[];
+
+  function requireUnit(unitId: number) {
+    const unit = db.prepare('SELECT id, seq, title, textbook_id FROM unit WHERE id = ?').get(unitId) as
+      { id: number; seq: number; title: string; textbook_id: number } | undefined;
+    if (!unit) throw new HttpError(404, '单元不存在');
+    return unit;
+  }
+
+  function completedGroups(userId: number, unitId: number): Set<number> {
+    const rows = db.prepare('SELECT group_index FROM group_progress WHERE user_id = ? AND unit_id = ?')
+      .all(userId, unitId) as { group_index: number }[];
+    return new Set(rows.map((r) => r.group_index));
+  }
+
+  /** 单元内顺序解锁：第 0 组开放，其余须前一组已完成（已完成的组可随时回看） */
+  const isUnlocked = (done: Set<number>, index: number) => index === 0 || done.has(index) || done.has(index - 1);
+
+  /** 「选」练习的四个释义选项：干扰项优先取同组，不足时取同单元 */
+  function meaningChoices(word: WordRow, pool: WordRow[]): string[] {
+    const others = shuffle(pool.filter((w) => w.id !== word.id && w.meaning !== word.meaning).map((w) => w.meaning));
+    return shuffle([word.meaning, ...[...new Set(others)].slice(0, 3)]);
+  }
+
+  function wordDto(w: WordRow, pool: WordRow[]) {
+    return {
+      id: w.id, key: w.key, headword: w.headword, phonetic: w.phonetic, pos: w.pos, meaning: w.meaning,
+      syllables: w.syllables ? w.syllables.split('-') : [w.headword],
+      exampleEn: w.example_en, exampleCn: w.example_cn, image: w.image_url,
+      choices: meaningChoices(w, pool),
+    };
+  }
+
+  function sentencesFor(wordIds: number[]) {
+    if (wordIds.length === 0) return [];
+    const rows = db.prepare(
+      `SELECT id, word_id, text, translation, explanation, explanation_status FROM sentence
+       WHERE word_id IN (${wordIds.map(() => '?').join(',')}) ORDER BY id`,
+    ).all(...wordIds) as { id: number; word_id: number; text: string; translation: string | null;
+      explanation: string | null; explanation_status: string }[];
+    return rows.map((s) => ({
+      id: s.id, wordId: s.word_id, ...parseBlank(s.text), translation: s.translation,
+      // 只展示教研审核通过的讲解
+      explanation: s.explanation_status === 'approved' ? s.explanation : null,
+    }));
+  }
+
+  function questionsFor(wordIds: number[]) {
+    if (wordIds.length === 0) return [];
+    const rows = db.prepare(
+      `SELECT id, word_id, type, stem, options FROM question
+       WHERE word_id IN (${wordIds.map(() => '?').join(',')}) ORDER BY id`,
+    ).all(...wordIds) as { id: number; word_id: number; type: string; stem: string; options: string | null }[];
+    // 不下发答案，由服务端判定并记录错题
+    return rows.map((q) => ({ id: q.id, wordId: q.word_id, type: q.type, stem: q.stem,
+      options: q.options ? (JSON.parse(q.options) as string[]) : null }));
+  }
+
+  // ---------- 接口 ----------
+  app.get('/api/health', async () => ({ ok: true }));
+
+  app.post('/api/users', async (req) => {
+    const nickname = String((req.body as { nickname?: unknown })?.nickname ?? '').trim();
+    if (nickname.length < 1 || nickname.length > 20) throw new HttpError(400, '昵称须为 1–20 个字');
+    const token = randomBytes(24).toString('base64url');
+    const r = db.prepare('INSERT INTO app_user (nickname, token, created_at) VALUES (?, ?, ?)')
+      .run(nickname, token, now().toISOString());
+    return { token, user: { id: Number(r.lastInsertRowid), nickname, accent: 'us' } };
+  });
+
+  app.get('/api/me', async (req) => {
+    const user = auth(req);
+    const dates = (db.prepare('SELECT date FROM checkin WHERE user_id = ?').all(user.id) as { date: string }[])
+      .map((r) => r.date);
+    const t = today();
+    const counts = db.prepare(
+      `SELECT COUNT(learned_at) AS learned,
+              SUM(CASE WHEN due_date IS NOT NULL AND due_date <= ? THEN 1 ELSE 0 END) AS due
+       FROM user_word WHERE user_id = ?`,
+    ).get(t, user.id) as { learned: number; due: number | null };
+    const wrong = db.prepare('SELECT COUNT(*) AS n FROM wrong_question WHERE user_id = ? AND resolved = 0')
+      .get(user.id) as { n: number };
+    return {
+      user,
+      stats: { streak: streak(dates, t), checkedInToday: dates.includes(t), learnedWords: counts.learned,
+        dueReviews: counts.due ?? 0, wrongQuestions: wrong.n },
+    };
+  });
+
+  app.patch('/api/me', async (req) => {
+    const user = auth(req);
+    const accent = (req.body as { accent?: unknown })?.accent;
+    if (accent !== 'us' && accent !== 'uk') throw new HttpError(400, 'accent 只能是 us 或 uk');
+    db.prepare('UPDATE app_user SET accent = ? WHERE id = ?').run(accent, user.id);
+    return { user: { ...user, accent } };
+  });
+
+  // 账号注销：删除该学生的全部数据
+  app.delete('/api/me', async (req, reply) => {
+    const user = auth(req);
+    db.prepare('DELETE FROM app_user WHERE id = ?').run(user.id);
+    reply.status(204).send();
+  });
+
+  app.get('/api/textbooks', async (req) => {
+    const user = auth(req);
+    const books = db.prepare('SELECT id, code, name FROM textbook ORDER BY id').all() as
+      { id: number; code: string; name: string }[];
+    return books.map((b) => ({
+      ...b,
+      units: (db.prepare(
+        `SELECT u.id, u.seq, u.title, COUNT(w.id) AS wordCount FROM unit u
+         LEFT JOIN word w ON w.unit_id = u.id WHERE u.textbook_id = ? GROUP BY u.id ORDER BY u.seq`,
+      ).all(b.id) as { id: number; seq: number; title: string; wordCount: number }[]).map((u) => ({
+        ...u,
+        groupCount: groupSizes(u.wordCount, cfg.groupSize, cfg.groupMode).length,
+        completedGroups: completedGroups(user.id, u.id).size,
+      })),
+    }));
+  });
+
+  app.get('/api/units/:unitId/groups', async (req) => {
+    const user = auth(req);
+    const unit = requireUnit(intParam((req.params as { unitId: string }).unitId, 'unitId'));
+    const words = unitWords(unit.id);
+    const sizes = groupSizes(words.length, cfg.groupSize, cfg.groupMode);
+    const done = completedGroups(user.id, unit.id);
+    const sessions = new Map(
+      (db.prepare('SELECT group_index, step, step_count FROM group_session WHERE user_id = ? AND unit_id = ?')
+        .all(user.id, unit.id) as { group_index: number; step: number; step_count: number }[])
+        .map((r) => [r.group_index, Math.round((r.step / r.step_count) * 100)]),
+    );
+    return {
+      unit: { id: unit.id, seq: unit.seq, title: unit.title },
+      groups: sizes.map((size, index) => {
+        const [s, e] = groupRange(sizes, index);
+        return { index, size, completed: done.has(index), unlocked: isUnlocked(done, index),
+          percent: sessions.get(index) ?? null,
+          preview: words.slice(s, e).map((w) => w.headword) };
+      }),
+    };
+  });
+
+  app.get('/api/units/:unitId/groups/:index', async (req) => {
+    const user = auth(req);
+    const p = req.params as { unitId: string; index: string };
+    const unit = requireUnit(intParam(p.unitId, 'unitId'));
+    const index = intParam(p.index, 'index');
+    const words = unitWords(unit.id);
+    const sizes = groupSizes(words.length, cfg.groupSize, cfg.groupMode);
+    if (index >= sizes.length) throw new HttpError(404, '分组不存在');
+    if (!isUnlocked(completedGroups(user.id, unit.id), index)) throw new HttpError(403, '请先完成上一组');
+    const [s, e] = groupRange(sizes, index);
+    const group = words.slice(s, e);
+    const pool = group.length >= 4 ? group : words;
+    const ids = group.map((w) => w.id);
+    const session = db.prepare(
+      'SELECT step, step_count, correct, answered FROM group_session WHERE user_id = ? AND unit_id = ? AND group_index = ?',
+    ).get(user.id, unit.id, index) as { step: number; step_count: number; correct: number; answered: number } | undefined;
+    return {
+      unit: { id: unit.id, seq: unit.seq, title: unit.title },
+      index, total: sizes.length,
+      words: group.map((w) => wordDto(w, pool)),
+      sentences: sentencesFor(ids),
+      questions: questionsFor(ids),
+      resume: session
+        ? { step: session.step, stepCount: session.step_count, correct: session.correct, answered: session.answered }
+        : null,
+    };
+  });
+
+  // 保存学到一半的进度（每完成一步调用一次）
+  app.put('/api/units/:unitId/groups/:index/progress', async (req) => {
+    const user = auth(req);
+    const p = req.params as { unitId: string; index: string };
+    const unit = requireUnit(intParam(p.unitId, 'unitId'));
+    const index = intParam(p.index, 'index');
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    const step = intParam(b.step, 'step');
+    const stepCount = intParam(b.stepCount, 'stepCount');
+    const correct = intParam(b.correct, 'correct');
+    const answered = intParam(b.answered, 'answered');
+    if (stepCount === 0 || step >= stepCount || correct > answered) throw new HttpError(400, '进度数据无效');
+    const sizes = groupSizes(unitWords(unit.id).length, cfg.groupSize, cfg.groupMode);
+    if (index >= sizes.length) throw new HttpError(404, '分组不存在');
+    if (!isUnlocked(completedGroups(user.id, unit.id), index)) throw new HttpError(403, '请先完成上一组');
+    db.prepare(
+      `INSERT INTO group_session (user_id, unit_id, group_index, step, step_count, correct, answered, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(user_id, unit_id, group_index) DO UPDATE SET step = excluded.step, step_count = excluded.step_count,
+         correct = excluded.correct, answered = excluded.answered, updated_at = excluded.updated_at`,
+    ).run(user.id, unit.id, index, step, stepCount, correct, answered, now().toISOString());
+    return { ok: true };
+  });
+
+  // 放弃进度，从头学
+  app.delete('/api/units/:unitId/groups/:index/progress', async (req, reply) => {
+    const user = auth(req);
+    const p = req.params as { unitId: string; index: string };
+    db.prepare('DELETE FROM group_session WHERE user_id = ? AND unit_id = ? AND group_index = ?')
+      .run(user.id, intParam(p.unitId, 'unitId'), intParam(p.index, 'index'));
+    reply.status(204).send();
+  });
+
+  // 试用埋点：学习流程每完成一步上报一次
+  const EVENT_KINDS = new Set(Object.keys(KIND_LABEL));
+  app.post('/api/events', async (req) => {
+    const user = auth(req);
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    const unitId = intParam(b.unitId, 'unitId');
+    const groupIndex = intParam(b.groupIndex, 'groupIndex');
+    const step = intParam(b.step, 'step');
+    const durationMs = intParam(b.durationMs, 'durationMs');
+    const kind = String(b.kind ?? '');
+    if (!EVENT_KINDS.has(kind)) throw new HttpError(400, 'kind 无效');
+    if (b.correct != null && typeof b.correct !== 'boolean') throw new HttpError(400, 'correct 须为布尔值');
+    const wordId = b.wordId == null ? null : intParam(b.wordId, 'wordId');
+    requireUnit(unitId);
+    if (wordId != null && !db.prepare('SELECT 1 FROM word WHERE id = ?').get(wordId)) throw new HttpError(400, '单词不存在');
+    db.prepare(
+      `INSERT INTO study_event (user_id, unit_id, group_index, step, kind, word_id, correct, duration_ms, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(user.id, unitId, groupIndex, step, kind, wordId, b.correct == null ? null : b.correct ? 1 : 0,
+      Math.min(durationMs, 24 * 3600 * 1000), now().toISOString());
+    return { ok: true };
+  });
+
+  // 逐词练习中答错一次，计入该词的错误次数（用于后续复习加密）
+  app.post('/api/words/:wordId/mistake', async (req) => {
+    const user = auth(req);
+    const wordId = intParam((req.params as { wordId: string }).wordId, 'wordId');
+    if (!db.prepare('SELECT 1 FROM word WHERE id = ?').get(wordId)) throw new HttpError(404, '单词不存在');
+    db.prepare(
+      `INSERT INTO user_word (user_id, word_id, wrong_count) VALUES (?, ?, 1)
+       ON CONFLICT(user_id, word_id) DO UPDATE SET wrong_count = wrong_count + 1`,
+    ).run(user.id, wordId);
+    return { ok: true };
+  });
+
+  app.post('/api/questions/:questionId/answer', async (req) => {
+    const user = auth(req);
+    const qid = intParam((req.params as { questionId: string }).questionId, 'questionId');
+    const input = String((req.body as { answer?: unknown })?.answer ?? '');
+    const q = db.prepare('SELECT id, type, answer, analysis FROM question WHERE id = ?').get(qid) as
+      { id: number; type: string; answer: string; analysis: string | null } | undefined;
+    if (!q) throw new HttpError(404, '题目不存在');
+    const correct = q.type === 'spelling' ? answerMatches(input, q.answer) : input === q.answer;
+    const ts = now().toISOString();
+    if (correct) {
+      db.prepare('UPDATE wrong_question SET resolved = 1 WHERE user_id = ? AND question_id = ?').run(user.id, qid);
+    } else {
+      db.prepare(
+        `INSERT INTO wrong_question (user_id, question_id, last_wrong_at) VALUES (?, ?, ?)
+         ON CONFLICT(user_id, question_id) DO UPDATE SET wrong_count = wrong_count + 1,
+           last_wrong_at = excluded.last_wrong_at, resolved = 0`,
+      ).run(user.id, qid, ts);
+    }
+    return { correct, answer: q.answer, analysis: q.analysis };
+  });
+
+  app.post('/api/units/:unitId/groups/:index/complete', async (req) => {
+    const user = auth(req);
+    const p = req.params as { unitId: string; index: string };
+    const unit = requireUnit(intParam(p.unitId, 'unitId'));
+    const index = intParam(p.index, 'index');
+    const words = unitWords(unit.id);
+    const sizes = groupSizes(words.length, cfg.groupSize, cfg.groupMode);
+    if (index >= sizes.length) throw new HttpError(404, '分组不存在');
+    if (!isUnlocked(completedGroups(user.id, unit.id), index)) throw new HttpError(403, '请先完成上一组');
+    const [s, e] = groupRange(sizes, index);
+    const t = today();
+    const ts = now().toISOString();
+    const first = firstReview(t, cfg.reviewIntervals);
+    tx(db, () => {
+      db.prepare('INSERT OR IGNORE INTO group_progress (user_id, unit_id, group_index, completed_at) VALUES (?, ?, ?, ?)')
+        .run(user.id, unit.id, index, ts);
+      // 已学过的词不重置复习进度
+      const up = db.prepare(
+        `INSERT INTO user_word (user_id, word_id, learned_at, stage, due_date) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(user_id, word_id) DO UPDATE SET learned_at = excluded.learned_at, stage = excluded.stage,
+           due_date = excluded.due_date WHERE user_word.learned_at IS NULL`,
+      );
+      for (const w of words.slice(s, e)) up.run(user.id, w.id, ts, first.stage, first.dueDate);
+      db.prepare('INSERT OR IGNORE INTO checkin (user_id, date) VALUES (?, ?)').run(user.id, t);
+      db.prepare('DELETE FROM group_session WHERE user_id = ? AND unit_id = ? AND group_index = ?').run(user.id, unit.id, index);
+    });
+    const dates = (db.prepare('SELECT date FROM checkin WHERE user_id = ?').all(user.id) as { date: string }[])
+      .map((r) => r.date);
+    return { streak: streak(dates, t), nextIndex: index + 1 < sizes.length ? index + 1 : null };
+  });
+
+  app.get('/api/review/today', async (req) => {
+    const user = auth(req);
+    const rows = db.prepare(
+      `SELECT w.* FROM user_word uw JOIN word w ON w.id = uw.word_id
+       WHERE uw.user_id = ? AND uw.due_date IS NOT NULL AND uw.due_date <= ?
+       ORDER BY uw.wrong_count DESC, uw.due_date`,
+    ).all(user.id, today()) as unknown as WordRow[];
+    const pools = new Map<number, WordRow[]>();
+    const poolFor = (unitId: number) => {
+      if (!pools.has(unitId)) pools.set(unitId, unitWords(unitId));
+      return pools.get(unitId)!;
+    };
+    return { words: rows.map((w) => wordDto(w, poolFor(w.unit_id))) };
+  });
+
+  app.post('/api/review/:wordId', async (req) => {
+    const user = auth(req);
+    const wordId = intParam((req.params as { wordId: string }).wordId, 'wordId');
+    const correct = (req.body as { correct?: unknown })?.correct;
+    if (typeof correct !== 'boolean') throw new HttpError(400, 'correct 须为布尔值');
+    const row = db.prepare('SELECT stage, learned_at FROM user_word WHERE user_id = ? AND word_id = ?')
+      .get(user.id, wordId) as { stage: number; learned_at: string | null } | undefined;
+    if (!row?.learned_at) throw new HttpError(404, '该词尚未学习');
+    const next = nextReview(row.stage, correct, today(), cfg.reviewIntervals);
+    db.prepare(
+      `UPDATE user_word SET stage = ?, due_date = ?, wrong_count = wrong_count + ? WHERE user_id = ? AND word_id = ?`,
+    ).run(next.stage, next.dueDate, correct ? 0 : 1, user.id, wordId);
+    return next;
+  });
+
+  app.get('/api/wrong-questions', async (req) => {
+    const user = auth(req);
+    const rows = db.prepare(
+      `SELECT q.id, q.word_id, q.type, q.stem, q.options, w.headword, wq.wrong_count, wq.last_wrong_at
+       FROM wrong_question wq JOIN question q ON q.id = wq.question_id JOIN word w ON w.id = q.word_id
+       WHERE wq.user_id = ? AND wq.resolved = 0 ORDER BY wq.last_wrong_at DESC`,
+    ).all(user.id) as { id: number; word_id: number; type: string; stem: string; options: string | null;
+      headword: string; wrong_count: number; last_wrong_at: string }[];
+    return {
+      questions: rows.map((r) => ({ id: r.id, wordId: r.word_id, type: r.type, stem: r.stem,
+        options: r.options ? (JSON.parse(r.options) as string[]) : null, headword: r.headword,
+        wrongCount: r.wrong_count, lastWrongAt: r.last_wrong_at })),
+    };
+  });
+
+  // ---------- 托管 Flutter Web 构建产物（同一地址提供页面与接口） ----------
+  registerAdmin(app, db, cfg);
+  const webDir = resolve(cfg.webDir);
+  if (existsSync(webDir)) {
+    app.register(fastifyStatic, { root: webDir, wildcard: false });
+    app.setNotFoundHandler((req, reply) => {
+      if (req.url.startsWith('/api/')) return reply.status(404).send({ error: '接口不存在' });
+      return reply.sendFile('index.html');
+    });
+  }
+
+  return app;
+}

@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>课屿 管理</title>
+<style>
+  :root { --c: #2e9e8f; --bg: #f5f7f7; --line: #dfe5e4; --red: #c62828; --green: #2e7d32; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.6 -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; background: var(--bg); color: #1d2726; }
+  header { background: var(--c); color: #fff; padding: 12px 24px; display: flex; align-items: center; gap: 16px; }
+  header h1 { font-size: 18px; margin: 0; flex: 1; }
+  main { max-width: 1100px; margin: 0 auto; padding: 24px; }
+  section { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 20px 24px; margin-bottom: 20px; }
+  h2 { font-size: 17px; margin: 0 0 12px; }
+  h3 { font-size: 15px; margin: 20px 0 8px; }
+  button, .btn { background: var(--c); color: #fff; border: 0; border-radius: 6px; padding: 8px 16px; font: inherit; cursor: pointer; }
+  button.secondary { background: #fff; color: var(--c); border: 1px solid var(--c); }
+  button:disabled { opacity: .5; cursor: default; }
+  input[type=password] { padding: 8px 12px; border: 1px solid var(--line); border-radius: 6px; font: inherit; width: 260px; }
+  table { border-collapse: collapse; width: 100%; margin-top: 4px; }
+  th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th { background: #f0f4f3; font-weight: 600; }
+  td.num, th.num { text-align: right; }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 12px; }
+  .card { border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px; }
+  .card b { display: block; font-size: 24px; }
+  .muted { color: #6b7877; font-size: 13px; }
+  .ok { color: var(--green); } .err { color: var(--red); }
+  ul.errors { color: var(--red); max-height: 320px; overflow: auto; margin: 8px 0; }
+  .scroll { overflow-x: auto; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<header>
+  <h1>课屿 管理</h1>
+  <button class="secondary" id="logout" hidden style="background:#fff">退出</button>
+</header>
+<main>
+  <section id="login">
+    <h2>登录</h2>
+    <form class="row" id="loginForm">
+      <input type="password" id="pw" placeholder="管理密码" autocomplete="current-password" required>
+      <button>进入</button>
+      <span id="loginMsg" class="err"></span>
+    </form>
+  </section>
+
+  <div id="panel" hidden>
+    <section>
+      <h2>内容导入</h2>
+      <p class="muted">用 Excel 编辑词书：先下载模板或现有内容，改完上传。上传后先校验，全部通过才能导入；按编号增量更新，学生进度不丢。</p>
+      <div class="row">
+        <button class="secondary" data-download="/api/admin/template.xlsx">下载模板（含示例）</button>
+        <input type="file" id="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">
+        <button id="checkBtn" disabled>校验</button>
+        <button id="importBtn" disabled>确认导入</button>
+      </div>
+      <div id="importResult"></div>
+      <h3>已有内容</h3>
+      <div class="scroll"><table id="books"></table></div>
+    </section>
+
+    <section>
+      <div class="row" style="justify-content:space-between">
+        <h2 style="margin:0">试用数据</h2>
+        <div class="row">
+          <button class="secondary" id="refresh">刷新</button>
+          <button class="secondary" data-download="/api/admin/events.csv">导出原始数据 CSV</button>
+        </div>
+      </div>
+      <div id="report"></div>
+    </section>
+  </div>
+</main>
+<script>
+const $ = (s) => document.querySelector(s);
+let password = sessionStorage.getItem('keyu.admin') || '';
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, { ...opts, headers: { ...(opts.headers || {}), 'X-Admin-Password': password } });
+  if (!res.ok) {
+    let msg = `请求失败（${res.status}）`;
+    try { msg = (await res.json()).error || msg; } catch {}
+    if (res.status === 401) logout();
+    throw new Error(msg);
+  }
+  return res;
+}
+
+function el(tag, attrs = {}, ...children) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === 'class') e.className = v; else e.setAttribute(k, v);
+  }
+  for (const c of children) e.append(c instanceof Node ? c : document.createTextNode(c == null ? '—' : String(c)));
+  return e;
+}
+
+/** columns: [表头, 取值函数, 是否数字列] */
+function table(target, columns, rows, empty = '暂无数据') {
+  target.replaceChildren();
+  if (!rows.length) { target.append(el('tr', {}, el('td', { class: 'muted' }, empty))); return; }
+  target.append(el('tr', {}, ...columns.map(([h, , num]) => el('th', num ? { class: 'num' } : {}, h))));
+  for (const r of rows) target.append(el('tr', {}, ...columns.map(([, f, num]) => el('td', num ? { class: 'num' } : {}, f(r)))));
+}
+
+async function download(path) {
+  try {
+    const res = await api(path);
+    const name = decodeURIComponent((res.headers.get('Content-Disposition') || '').match(/filename\*=UTF-8''([^;]+)/)?.[1] || 'download');
+    const a = el('a', { href: URL.createObjectURL(await res.blob()), download: name });
+    a.click();
+    URL.revokeObjectURL(a.href);
+  } catch (e) { alert(e.message); }
+}
+document.addEventListener('click', (e) => {
+  const path = e.target.closest('[data-download]')?.dataset.download;
+  if (path) download(path);
+});
+
+// ---------- 登录 ----------
+$('#loginForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  password = $('#pw').value;
+  $('#loginMsg').textContent = '';
+  try { await enter(); } catch (err) { $('#loginMsg').textContent = err.message; }
+});
+async function enter() {
+  await api('/api/admin/check');
+  sessionStorage.setItem('keyu.admin', password);
+  $('#login').hidden = true; $('#panel').hidden = false; $('#logout').hidden = false;
+  loadBooks(); loadReport();
+}
+function logout() {
+  password = ''; sessionStorage.removeItem('keyu.admin');
+  $('#login').hidden = false; $('#panel').hidden = true; $('#logout').hidden = true;
+}
+$('#logout').addEventListener('click', logout);
+
+// ---------- 内容导入 ----------
+$('#file').addEventListener('change', () => {
+  $('#checkBtn').disabled = !$('#file').files.length;
+  $('#importBtn').disabled = true;
+  $('#importResult').replaceChildren();
+});
+async function upload(dryRun) {
+  const file = $('#file').files[0];
+  if (!file) return;
+  const out = $('#importResult');
+  out.replaceChildren(el('p', { class: 'muted' }, dryRun ? '校验中…' : '导入中…'));
+  $('#checkBtn').disabled = $('#importBtn').disabled = true;
+  try {
+    const res = await api(`/api/admin/import${dryRun ? '?dryRun=1' : ''}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file,
+    });
+    const r = await res.json();
+    if (!r.ok) {
+      out.replaceChildren(el('p', { class: 'err' }, `校验未通过，共 ${r.errors.length} 处问题，改好后重新上传：`),
+        el('ul', { class: 'errors' }, ...r.errors.map((m) => el('li', {}, m))));
+    } else {
+      const s = r.summary;
+      out.replaceChildren(el('p', { class: 'ok' },
+        `${r.imported ? '导入完成' : '校验通过'}：${r.textbook.name}（${r.textbook.code}），${s.units} 个单元、${s.words} 个词、` +
+        `${s.sentences} 条课外原句（${s.approvedExplanations} 条讲解已审核）、${s.questions} 道真题。` +
+        (r.imported ? '' : '确认无误后点「确认导入」。')));
+      $('#importBtn').disabled = r.imported;
+      if (r.imported) loadBooks();
+    }
+  } catch (e) {
+    out.replaceChildren(el('p', { class: 'err' }, e.message));
+  } finally {
+    $('#checkBtn').disabled = false;
+  }
+}
+$('#checkBtn').addEventListener('click', () => upload(true));
+$('#importBtn').addEventListener('click', () => upload(false));
+
+async function loadBooks() {
+  const books = await (await api('/api/admin/textbooks')).json();
+  table($('#books'), [
+    ['教材', (b) => b.name], ['代码', (b) => b.code], ['单元', (b) => b.units, true], ['词数', (b) => b.words, true],
+    ['内容版本', (b) => b.version, true],
+    ['', (b) => el('button', { class: 'secondary', 'data-download': `/api/admin/export.xlsx?code=${encodeURIComponent(b.code)}` }, '导出 Excel')],
+  ], books, '还没有导入内容');
+}
+
+// ---------- 试用数据 ----------
+const fmtTime = (iso) => iso ? new Date(iso).toLocaleString('zh-CN', { hour12: false }) : null;
+const pct = (n) => n == null ? null : `${n}%`;
+
+async function loadReport() {
+  const out = $('#report');
+  let r;
+  try { r = await (await api('/api/admin/report')).json(); }
+  catch (e) { out.replaceChildren(el('p', { class: 'err' }, e.message)); return; }
+  const o = r.overview, g = r.groupMinutes;
+  const card = (label, value, note) => el('div', { class: 'card' }, el('span', { class: 'muted' }, label), el('b', {}, value), note ? el('span', { class: 'muted' }, note) : '');
+  const t = () => el('table');
+  const steps = t(), stopped = t(), hard = t(), users = t();
+  out.replaceChildren(
+    el('div', { class: 'cards' },
+      card('注册人数', o.users), card('有学习记录', o.activeUsers),
+      card('开始的组次', o.startedGroups), card('学完的组次', o.completedGroups,
+        o.startedGroups ? `完成率 ${Math.round(o.completedGroups / o.startedGroups * 100)}%` : ''),
+      card('学完一组用时（中位数）', g.median == null ? '—' : `${g.median} 分钟`, g.count ? `最短 ${g.min}，最长 ${g.max}，共 ${g.count} 组` : '')),
+    el('h3', {}, '各步骤'), el('p', { class: 'muted' }, '平均用时不含超过 5 分钟的记录（视为离开）。'), el('div', { class: 'scroll' }, steps),
+    el('h3', {}, `没学完就离开的组（${o.inProgressGroups} 个）：最后完成的步骤`), stopped,
+    el('h3', {}, '最难的词（错误率最高的 15 个）'), el('div', { class: 'scroll' }, hard),
+    el('h3', {}, '每位学生'), el('div', { class: 'scroll' }, users),
+  );
+  table(steps, [['步骤', (s) => s.label], ['次数', (s) => s.count, true], ['平均用时（秒）', (s) => s.avgSeconds, true],
+    ['正确率', (s) => pct(s.accuracy), true], ['离开次数', (s) => s.idleCount, true]], r.steps);
+  table(stopped, [['最后完成的步骤', (s) => s.label], ['组数', (s) => s.count, true]], r.stoppedAfter, '没有');
+  table(hard, [['单词', (w) => w.headword], ['释义', (w) => w.meaning], ['作答', (w) => w.answered, true],
+    ['答错', (w) => w.wrong, true], ['错误率', (w) => pct(w.errorRate), true]], r.hardWords);
+  table(users, [['昵称', (u) => u.nickname], ['学完组数', (u) => u.completedGroups, true], ['学习时长（分钟）', (u) => u.minutes, true],
+    ['正确率', (u) => pct(u.accuracy), true], ['注册时间', (u) => fmtTime(u.createdAt)], ['最近学习', (u) => fmtTime(u.lastActive)]], r.users);
+}
+$('#refresh').addEventListener('click', loadReport);
+
+if (password) enter().catch(logout);
+</script>
+</body>
+</html>

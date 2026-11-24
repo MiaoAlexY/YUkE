@@ -1,0 +1,33 @@
+{
+  "name": "keyu-api",
+  "version": "0.1.0",
+  "private": true,
+  "description": "课屿 MVP 后端：单词主路径最小闭环",
+  "type": "module",
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning src/server.ts",
+    "dev": "node --disable-warning=ExperimentalWarning --watch src/server.ts",
+    "import": "node --disable-warning=ExperimentalWarning src/cli/import.ts",
+    "pregen": "node --disable-warning=ExperimentalWarning src/cli/pregen.ts",
+    "test": "node --disable-warning=ExperimentalWarning --test test/*.test.ts",
+    "typecheck": "tsc --noEmit",
+    "template": "node --disable-warning=ExperimentalWarning src/cli/template.ts"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "dependencies": {
+    "@fastify/compress": "^8.3.1",
+    "@fastify/cors": "^11.4.3",
+    "@fastify/static": "^10.1.12",
+    "exceljs": "^4.4.0",
+    "fastify": "^5.12.8"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.2",
+    "typescript": "^5.9.3"
+  },
+  "overrides": {
+    "uuid": "^11.1.1"
+  }
+}

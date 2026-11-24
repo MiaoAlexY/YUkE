@@ -1,0 +1,164 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import ExcelJS from 'exceljs';
+import { buildApp } from '../src/app.ts';
+import { importContent, type ContentFile } from '../src/content.ts';
+import { config } from '../src/config.ts';
+import { openDb } from '../src/db.ts';
+import { contentToXlsx, xlsxToContent } from '../src/excel.ts';
+
+process.env.NODE_ENV = 'test';
+const sample = JSON.parse(readFileSync(new URL('../../data/content/sample.json', import.meta.url), 'utf8')) as ContentFile;
+const ADMIN = { 'x-admin-password': 'secret-pw' };
+
+function setup(adminPassword = 'secret-pw') {
+  const db = openDb(':memory:');
+  const app = buildApp(db, { ...config, webDir: '/nonexistent', adminPassword }, () => new Date('2026-11-20T02:00:00Z'));
+  return { app, db };
+}
+
+/** 把示例内容转成 Excel，再用 fn 修改某些单元格 */
+async function sampleXlsx(fn?: (wb: ExcelJS.Workbook) => void): Promise<Buffer> {
+  const buf = await contentToXlsx(sample);
+  if (!fn) return buf;
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(buf as unknown as ArrayBuffer);
+  fn(wb);
+  return Buffer.from(await wb.xlsx.writeBuffer());
+}
+
+test('Excel 往返：导出再读回与原内容一致', async () => {
+  const { content, errors } = await xlsxToContent(await sampleXlsx());
+  assert.deepEqual(errors, []);
+  // 读回时空字段为 undefined、数组为空，与 JSON 原文对比前做规整
+  const norm = (c: ContentFile) => JSON.parse(JSON.stringify(c));
+  assert.deepEqual(norm(content!), norm(sample));
+});
+
+test('Excel 校验：逐行指出问题', async () => {
+  const buf = await sampleXlsx((wb) => {
+    wb.getWorksheet('单词')!.getRow(2).getCell(7).value = null;              // 释义清空
+    wb.getWorksheet('课外原句')!.getRow(2).getCell(4).value = 'no blank here'; // 去掉挖空标记
+    wb.getWorksheet('真题')!.getRow(2).getCell(10).value = 'E';                 // 答案不在选项中
+    wb.getWorksheet('真题')!.getRow(3).getCell(2).value = 'nonexistent';       // 引用不存在的单词
+  });
+  const { errors } = await xlsxToContent(buf);
+  assert.ok(errors.some((e) => e.includes('「单词」第 2 行') && e.includes('释义')), errors.join('\n'));
+  assert.ok(errors.some((e) => e.includes('「课外原句」第 2 行') && e.includes('[[ ]]')));
+  assert.ok(errors.some((e) => e.includes('「真题」第 2 行') && e.includes('答案')));
+  assert.ok(errors.some((e) => e.includes('「真题」第 3 行') && e.includes('nonexistent')));
+});
+
+test('Excel：编号留空时自动生成，选择题答案可填字母', async () => {
+  const buf = await sampleXlsx((wb) => {
+    wb.getWorksheet('单词')!.getRow(2).getCell(3).value = null;
+    wb.getWorksheet('真题')!.getRow(2).getCell(3).value = null;
+  });
+  const { content, errors } = await xlsxToContent(buf);
+  assert.deepEqual(errors, []);
+  const w = content!.units[0].words[0];
+  assert.equal(w.key, 'sample-u1-curious');
+  assert.equal(w.questions![0].key, 'sample-u1-curious-q1');
+  assert.equal(w.questions![0].answer, 'curious'); // 导出时写成字母 A，读回为选项原文
+});
+
+test('非 xlsx 文件给出明确提示', async () => {
+  const { errors } = await xlsxToContent(Buffer.from('hello'));
+  assert.match(errors[0], /xlsx/);
+});
+
+test('原句文本改动后旧讲解清空，未改动则保留', () => {
+  const db = openDb(':memory:');
+  importContent(db, sample);
+  const changed = structuredClone(sample);
+  const w0 = changed.units[0].words[0];
+  w0.sentences![0] = { key: w0.sentences![0].key, text: 'A new [[curious]] sentence.' };
+  const w1 = changed.units[0].words[1];
+  w1.sentences![0] = { key: w1.sentences![0].key, text: w1.sentences![0].text };
+  importContent(db, changed);
+  const get = (key: string) => db.prepare('SELECT explanation, explanation_status AS s FROM sentence WHERE key = ?').get(key) as
+    { explanation: string | null; s: string };
+  assert.deepEqual({ ...get(w0.sentences![0].key) }, { explanation: null, s: 'none' });
+  assert.equal(get(w1.sentences![0].key).s, 'approved');
+});
+
+test('管理接口：未设密码时关闭，密码错误 401', async () => {
+  const off = setup('');
+  assert.equal((await off.app.inject({ method: 'GET', url: '/api/admin/check', headers: ADMIN })).statusCode, 403);
+  const { app } = setup();
+  assert.equal((await app.inject({ method: 'GET', url: '/api/admin/check' })).statusCode, 401);
+  assert.equal((await app.inject({ method: 'GET', url: '/api/admin/check', headers: { 'x-admin-password': 'wrong' } })).statusCode, 401);
+  assert.equal((await app.inject({ method: 'GET', url: '/api/admin/check', headers: ADMIN })).statusCode, 200);
+  const page = await app.inject({ method: 'GET', url: '/admin' });
+  assert.equal(page.statusCode, 200);
+  assert.match(page.body, /课屿 管理/);
+});
+
+test('管理接口：上传 Excel 先校验再导入，可导出', async () => {
+  const { app, db } = setup();
+  const file = await sampleXlsx();
+  const upload = (url: string, body: Buffer) => app.inject({ method: 'POST', url, headers: { ...ADMIN, 'content-type': 'application/octet-stream' }, payload: body });
+
+  const dry = (await upload('/api/admin/import?dryRun=1', file)).json();
+  assert.equal(dry.ok, true);
+  assert.equal(dry.imported, false);
+  assert.equal(dry.summary.words, 20);
+  assert.equal((db.prepare('SELECT COUNT(*) AS n FROM word').get() as { n: number }).n, 0, '校验不写库');
+
+  const real = (await upload('/api/admin/import', file)).json();
+  assert.equal(real.imported, true);
+  assert.equal((db.prepare('SELECT COUNT(*) AS n FROM word').get() as { n: number }).n, 20);
+
+  const bad = (await upload('/api/admin/import', Buffer.from('not excel'))).json();
+  assert.equal(bad.ok, false);
+
+  const books = (await app.inject({ method: 'GET', url: '/api/admin/textbooks', headers: ADMIN })).json();
+  assert.equal(books[0].words, 20);
+  const exp = await app.inject({ method: 'GET', url: '/api/admin/export.xlsx?code=sample', headers: ADMIN });
+  assert.equal(exp.statusCode, 200);
+  const back = await xlsxToContent(exp.rawPayload);
+  assert.deepEqual(back.errors, []);
+  assert.equal(back.content!.units[0].words.length, 20);
+  const tpl = await app.inject({ method: 'GET', url: '/api/admin/template.xlsx', headers: ADMIN });
+  assert.equal(tpl.statusCode, 200);
+});
+
+test('埋点上报与试用统计', async () => {
+  const { app, db } = setup();
+  importContent(db, sample);
+  const reg = (await app.inject({ method: 'POST', url: '/api/users', payload: { nickname: '<b>小红</b>' } })).json();
+  const auth = { authorization: `Bearer ${reg.token}` };
+  const wordId = (db.prepare("SELECT id FROM word WHERE key = 's1-curious'").get() as { id: number }).id;
+  const send = (payload: object) => app.inject({ method: 'POST', url: '/api/events', headers: auth, payload });
+
+  assert.equal((await send({ unitId: 1, groupIndex: 0, step: 0, kind: 'learn', wordId, correct: null, durationMs: 8000 })).statusCode, 200);
+  await send({ unitId: 1, groupIndex: 0, step: 1, kind: 'choose', wordId, correct: false, durationMs: 4000 });
+  await send({ unitId: 1, groupIndex: 0, step: 2, kind: 'choose', wordId, correct: true, durationMs: 6000 });
+  await send({ unitId: 1, groupIndex: 0, step: 3, kind: 'write', wordId, correct: true, durationMs: 20 * 60 * 1000 }); // 离开
+  assert.equal((await send({ unitId: 1, groupIndex: 0, step: 4, kind: 'dance', durationMs: 1 })).statusCode, 400);
+  assert.equal((await send({ unitId: 1, groupIndex: 0, step: 4, kind: 'learn', durationMs: -1 })).statusCode, 400);
+  assert.equal((await send({ unitId: 1, groupIndex: 0, step: 4, kind: 'learn', wordId: 99999, durationMs: 1 })).statusCode, 400);
+  assert.equal((await app.inject({ method: 'POST', url: '/api/events', payload: {} })).statusCode, 401);
+
+  await app.inject({ method: 'POST', url: '/api/units/1/groups/0/complete', headers: auth });
+  const r = (await app.inject({ method: 'GET', url: '/api/admin/report', headers: ADMIN })).json();
+  assert.equal(r.overview.completedGroups, 1);
+  // 8 + 4 + 6 秒 + 封顶 5 分钟 = 318 秒 = 5.3 分钟
+  assert.equal(r.groupMinutes.median, 5.3);
+  const choose = r.steps.find((s: { kind: string }) => s.kind === 'choose');
+  assert.deepEqual({ count: choose.count, avg: choose.avgSeconds, acc: choose.accuracy }, { count: 2, avg: 5, acc: 50 });
+  const write = r.steps.find((s: { kind: string }) => s.kind === 'write');
+  assert.equal(write.avgSeconds, null, '离开的记录不计入平均');
+  assert.equal(write.idleCount, 1);
+  assert.equal(r.hardWords[0].headword, 'curious');
+  assert.equal(r.users[0].nickname, '<b>小红</b>');
+
+  const csv = await app.inject({ method: 'GET', url: '/api/admin/events.csv', headers: ADMIN });
+  assert.ok(csv.body.startsWith('﻿时间,昵称'));
+  assert.equal(csv.body.trim().split('\r\n').length, 5);
+
+  // 注销账号后埋点一并删除
+  await app.inject({ method: 'DELETE', url: '/api/me', headers: auth });
+  assert.equal((db.prepare('SELECT COUNT(*) AS n FROM study_event').get() as { n: number }).n, 0);
+});

@@ -1,0 +1,173 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { buildApp } from '../src/app.ts';
+import { importContent, validateContent, type ContentFile } from '../src/content.ts';
+import { config } from '../src/config.ts';
+import { openDb } from '../src/db.ts';
+
+process.env.NODE_ENV = 'test';
+const sample = JSON.parse(readFileSync(new URL('../../data/content/sample.json', import.meta.url), 'utf8')) as ContentFile;
+
+function setup(start = '2026-11-19T02:00:00Z') {
+  const db = openDb(':memory:');
+  importContent(db, sample);
+  let clock = new Date(start);
+  const app = buildApp(db, { ...config, webDir: '/nonexistent' }, () => clock);
+  return { app, db, setClock: (iso: string) => { clock = new Date(iso); } };
+}
+
+async function login(app: ReturnType<typeof setup>['app']) {
+  const r = await app.inject({ method: 'POST', url: '/api/users', payload: { nickname: '小明' } });
+  assert.equal(r.statusCode, 200);
+  const auth = { authorization: `Bearer ${r.json().token}` };
+  return auth;
+}
+
+test('示例数据通过校验，重复导入不报错', () => {
+  assert.deepEqual(validateContent(sample), []);
+  const db = openDb(':memory:');
+  importContent(db, sample);
+  importContent(db, sample);
+  const n = db.prepare('SELECT COUNT(*) AS n FROM word').get() as { n: number };
+  assert.equal(n.n, 20);
+});
+
+test('校验能发现缺挖空标记、音节不一致与 key 重复', () => {
+  const bad: ContentFile = {
+    textbook: { code: 't', name: 't' },
+    units: [{ seq: 1, title: 'U1', words: [
+      { key: 'a', headword: 'computer', meaning: '电脑', syllables: 'com-pu-tor', sentences: [{ key: 'a', text: 'no blank' }] },
+    ] }],
+  };
+  const errs = validateContent(bad);
+  assert.equal(errs.length, 3, errs.join('\n'));
+});
+
+test('未登录访问返回 401', async () => {
+  const { app } = setup();
+  const r = await app.inject({ method: 'GET', url: '/api/me' });
+  assert.equal(r.statusCode, 401);
+});
+
+test('主路径：分组 → 学习 → 真题与错题本 → 打卡 → 复习', async () => {
+  const { app, setClock } = setup();
+  const auth = await login(app);
+
+  const books = (await app.inject({ method: 'GET', url: '/api/textbooks', headers: auth })).json();
+  const unitId = books[0].units[0].id;
+  assert.equal(books[0].units[0].groupCount, 2); // 20 词 = 14 + 6
+
+  const groups = (await app.inject({ method: 'GET', url: `/api/units/${unitId}/groups`, headers: auth })).json();
+  assert.deepEqual(groups.groups.map((g: { size: number }) => g.size), [14, 6]);
+  assert.equal(groups.groups[1].unlocked, false);
+
+  // 第二组未解锁
+  const locked = await app.inject({ method: 'GET', url: `/api/units/${unitId}/groups/1`, headers: auth });
+  assert.equal(locked.statusCode, 403);
+
+  const g0 = (await app.inject({ method: 'GET', url: `/api/units/${unitId}/groups/0`, headers: auth })).json();
+  assert.equal(g0.words.length, 14);
+  assert.equal(g0.words[0].choices.length, 4);
+  assert.ok(g0.words[0].choices.includes(g0.words[0].meaning));
+  assert.deepEqual(g0.words[0].syllables, ['cu', 'ri', 'ous']);
+  assert.equal(g0.sentences[0].answer, 'curious');
+  assert.ok(g0.sentences[0].explanation);
+  assert.ok(!('answer' in g0.questions[0]), '真题不下发答案');
+
+  // 答错一道真题进入错题本，答对后移出
+  const q = g0.questions[0];
+  const wrong = (await app.inject({ method: 'POST', url: `/api/questions/${q.id}/answer`, headers: auth, payload: { answer: 'angry' } })).json();
+  assert.equal(wrong.correct, false);
+  assert.equal(wrong.answer, 'curious');
+  let wb = (await app.inject({ method: 'GET', url: '/api/wrong-questions', headers: auth })).json();
+  assert.equal(wb.questions.length, 1);
+  await app.inject({ method: 'POST', url: `/api/questions/${q.id}/answer`, headers: auth, payload: { answer: 'curious' } });
+  wb = (await app.inject({ method: 'GET', url: '/api/wrong-questions', headers: auth })).json();
+  assert.equal(wb.questions.length, 0);
+
+  // 拼写题大小写不敏感
+  const spell = g0.questions.find((x: { type: string }) => x.type === 'spelling');
+  const sr = (await app.inject({ method: 'POST', url: `/api/questions/${spell.id}/answer`, headers: auth, payload: { answer: ' JOURNEY ' } })).json();
+  assert.equal(sr.correct, true);
+
+  // 完成第一组：打卡、解锁第二组
+  const done = (await app.inject({ method: 'POST', url: `/api/units/${unitId}/groups/0/complete`, headers: auth })).json();
+  assert.deepEqual(done, { streak: 1, nextIndex: 1 });
+  const g1 = await app.inject({ method: 'GET', url: `/api/units/${unitId}/groups/1`, headers: auth });
+  assert.equal(g1.statusCode, 200);
+  assert.equal(g1.json().words[0].choices.length, 4, '小组不足 4 词时从单元取干扰项');
+
+  let me = (await app.inject({ method: 'GET', url: '/api/me', headers: auth })).json();
+  assert.equal(me.stats.learnedWords, 14);
+  assert.equal(me.stats.dueReviews, 0);
+  assert.equal(me.stats.checkedInToday, true);
+
+  // 第二天：14 个词到期复习
+  setClock('2026-11-20T02:00:00Z');
+  const review = (await app.inject({ method: 'GET', url: '/api/review/today', headers: auth })).json();
+  assert.equal(review.words.length, 14);
+  const next = (await app.inject({ method: 'POST', url: `/api/review/${review.words[0].id}`, headers: auth, payload: { correct: true } })).json();
+  assert.deepEqual(next, { stage: 1, dueDate: '2026-11-22' });
+  me = (await app.inject({ method: 'GET', url: '/api/me', headers: auth })).json();
+  assert.equal(me.stats.dueReviews, 13);
+  assert.equal(me.stats.streak, 1, '今天未打卡不断签');
+
+  // 重新完成第一组不重置复习进度
+  await app.inject({ method: 'POST', url: `/api/units/${unitId}/groups/0/complete`, headers: auth });
+  me = (await app.inject({ method: 'GET', url: '/api/me', headers: auth })).json();
+  assert.equal(me.stats.dueReviews, 13);
+  assert.equal(me.stats.streak, 2);
+});
+
+test('中途退出：进度保存、恢复，完成后清除', async () => {
+  const { app } = setup();
+  const auth = await login(app);
+  const unitId = (await app.inject({ method: 'GET', url: '/api/textbooks', headers: auth })).json()[0].units[0].id;
+  const url = `/api/units/${unitId}/groups/0`;
+
+  assert.equal((await app.inject({ method: 'GET', url, headers: auth })).json().resume, null);
+
+  const save = (payload: object) => app.inject({ method: 'PUT', url: `${url}/progress`, headers: auth, payload });
+  assert.equal((await save({ step: 10, stepCount: 98, correct: 6, answered: 8 })).statusCode, 200);
+  assert.equal((await save({ step: 25, stepCount: 98, correct: 15, answered: 20 })).statusCode, 200);
+  assert.deepEqual((await app.inject({ method: 'GET', url, headers: auth })).json().resume,
+    { step: 25, stepCount: 98, correct: 15, answered: 20 });
+
+  const groups = (await app.inject({ method: 'GET', url: `/api/units/${unitId}/groups`, headers: auth })).json();
+  assert.equal(groups.groups[0].percent, 26);
+  assert.equal(groups.groups[1].percent, null);
+
+  // 非法数据与未解锁分组
+  assert.equal((await save({ step: 98, stepCount: 98, correct: 0, answered: 0 })).statusCode, 400);
+  assert.equal((await save({ step: 1, stepCount: 9, correct: 3, answered: 2 })).statusCode, 400);
+  const locked = await app.inject({ method: 'PUT', url: `/api/units/${unitId}/groups/1/progress`, headers: auth,
+    payload: { step: 1, stepCount: 9, correct: 0, answered: 0 } });
+  assert.equal(locked.statusCode, 403);
+
+  // 进度只属于本人
+  const other = await login(app);
+  assert.equal((await app.inject({ method: 'GET', url, headers: other })).json().resume, null);
+
+  // 完成后清除
+  await app.inject({ method: 'POST', url: `${url}/complete`, headers: auth });
+  assert.equal((await app.inject({ method: 'GET', url, headers: auth })).json().resume, null);
+
+  // 放弃进度
+  await save({ step: 3, stepCount: 98, correct: 1, answered: 2 });
+  assert.equal((await app.inject({ method: 'DELETE', url: `${url}/progress`, headers: auth })).statusCode, 204);
+  assert.equal((await app.inject({ method: 'GET', url, headers: auth })).json().resume, null);
+});
+
+test('切换英音 / 美音与注销账号', async () => {
+  const { app } = setup();
+  const auth = await login(app);
+  const r = await app.inject({ method: 'PATCH', url: '/api/me', headers: auth, payload: { accent: 'uk' } });
+  assert.equal(r.json().user.accent, 'uk');
+  const bad = await app.inject({ method: 'PATCH', url: '/api/me', headers: auth, payload: { accent: 'fr' } });
+  assert.equal(bad.statusCode, 400);
+  const del = await app.inject({ method: 'DELETE', url: '/api/me', headers: auth });
+  assert.equal(del.statusCode, 204);
+  const after = await app.inject({ method: 'GET', url: '/api/me', headers: auth });
+  assert.equal(after.statusCode, 401);
+});

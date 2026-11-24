@@ -1,0 +1,157 @@
+// SQLite 存储（MVP）。表结构按技术方案的内容模型设计，后续迁 MySQL 时业务不变。
+
+import { DatabaseSync } from 'node:sqlite';
+import { mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
+
+const SCHEMA = `
+PRAGMA foreign_keys = ON;
+PRAGMA journal_mode = WAL;
+
+-- 内容：教材 → 单元 → 词条 → 课外原句 / 真题
+CREATE TABLE IF NOT EXISTS textbook (
+  id INTEGER PRIMARY KEY,
+  code TEXT NOT NULL UNIQUE,            -- 例：pep-g9a（新人教版九年级上册）
+  name TEXT NOT NULL,
+  content_version INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE TABLE IF NOT EXISTS unit (
+  id INTEGER PRIMARY KEY,
+  textbook_id INTEGER NOT NULL REFERENCES textbook(id),
+  seq INTEGER NOT NULL,
+  title TEXT NOT NULL,
+  UNIQUE (textbook_id, seq)
+);
+
+CREATE TABLE IF NOT EXISTS word (
+  id INTEGER PRIMARY KEY,
+  key TEXT NOT NULL UNIQUE,             -- 稳定 ID，重新导入不丢学生进度
+  unit_id INTEGER NOT NULL REFERENCES unit(id),
+  seq INTEGER NOT NULL,
+  headword TEXT NOT NULL,
+  phonetic TEXT,
+  pos TEXT,
+  meaning TEXT NOT NULL,
+  syllables TEXT,                       -- 教研录入，例：com-pu-ter
+  example_en TEXT,
+  example_cn TEXT,
+  image_url TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_word_unit ON word(unit_id, seq);
+
+CREATE TABLE IF NOT EXISTS sentence (
+  id INTEGER PRIMARY KEY,
+  key TEXT NOT NULL UNIQUE,
+  word_id INTEGER NOT NULL REFERENCES word(id),
+  text TEXT NOT NULL,                   -- 含 [[实际词形]] 挖空标记
+  translation TEXT,
+  explanation TEXT,                     -- AI 讲解，离线预生成
+  explanation_status TEXT NOT NULL DEFAULT 'none'
+    CHECK (explanation_status IN ('none', 'draft', 'approved'))
+);
+
+CREATE TABLE IF NOT EXISTS question (
+  id INTEGER PRIMARY KEY,
+  key TEXT NOT NULL UNIQUE,
+  word_id INTEGER NOT NULL REFERENCES word(id),
+  type TEXT NOT NULL CHECK (type IN ('choice', 'spelling')),
+  stem TEXT NOT NULL,
+  options TEXT,                         -- JSON 数组，选择题用
+  answer TEXT NOT NULL,
+  analysis TEXT
+);
+
+-- 用户与学习进度。MVP 只采集昵称，坚持最小必要。
+CREATE TABLE IF NOT EXISTS app_user (
+  id INTEGER PRIMARY KEY,
+  nickname TEXT NOT NULL,
+  token TEXT NOT NULL UNIQUE,
+  accent TEXT NOT NULL DEFAULT 'us' CHECK (accent IN ('us', 'uk')),
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS user_word (
+  user_id INTEGER NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
+  word_id INTEGER NOT NULL REFERENCES word(id),
+  learned_at TEXT,
+  stage INTEGER NOT NULL DEFAULT 0,
+  due_date TEXT,                        -- NULL 且 learned_at 非空 = 已掌握
+  wrong_count INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (user_id, word_id)
+);
+CREATE INDEX IF NOT EXISTS idx_user_word_due ON user_word(user_id, due_date);
+
+CREATE TABLE IF NOT EXISTS group_progress (
+  user_id INTEGER NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
+  unit_id INTEGER NOT NULL REFERENCES unit(id),
+  group_index INTEGER NOT NULL,
+  completed_at TEXT NOT NULL,
+  PRIMARY KEY (user_id, unit_id, group_index)
+);
+
+-- 学到一半的分组：记录走到第几步，下次从这里继续；完成该组后删除
+CREATE TABLE IF NOT EXISTS group_session (
+  user_id INTEGER NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
+  unit_id INTEGER NOT NULL REFERENCES unit(id),
+  group_index INTEGER NOT NULL,
+  step INTEGER NOT NULL,
+  step_count INTEGER NOT NULL,          -- 保存时的总步数；内容变动导致步数不同则作废
+  correct INTEGER NOT NULL DEFAULT 0,
+  answered INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (user_id, unit_id, group_index)
+);
+
+-- 试用埋点：学习流程中每完成一步记一条，用于分析用时与正确率。注销账号时一并删除
+CREATE TABLE IF NOT EXISTS study_event (
+  id INTEGER PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
+  unit_id INTEGER NOT NULL REFERENCES unit(id),
+  group_index INTEGER NOT NULL,
+  step INTEGER NOT NULL,
+  kind TEXT NOT NULL,                   -- learn / choose / split / spell / write / sentence / question
+  word_id INTEGER REFERENCES word(id),
+  correct INTEGER,                      -- 1 对，0 错，NULL 不计对错（如「学」）
+  duration_ms INTEGER NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_event_user ON study_event(user_id, unit_id, group_index);
+
+CREATE TABLE IF NOT EXISTS wrong_question (
+  user_id INTEGER NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
+  question_id INTEGER NOT NULL REFERENCES question(id),
+  wrong_count INTEGER NOT NULL DEFAULT 1,
+  last_wrong_at TEXT NOT NULL,
+  resolved INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (user_id, question_id)
+);
+
+CREATE TABLE IF NOT EXISTS checkin (
+  user_id INTEGER NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
+  date TEXT NOT NULL,
+  PRIMARY KEY (user_id, date)
+);
+`;
+
+export type DB = DatabaseSync;
+
+export function openDb(path: string): DB {
+  if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
+  const db = new DatabaseSync(path);
+  db.exec(SCHEMA);
+  return db;
+}
+
+/** 在事务中执行，出错回滚 */
+export function tx<T>(db: DB, fn: () => T): T {
+  db.exec('BEGIN');
+  try {
+    const result = fn();
+    db.exec('COMMIT');
+    return result;
+  } catch (e) {
+    db.exec('ROLLBACK');
+    throw e;
+  }
+}
