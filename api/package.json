@@ -11,7 +11,8 @@
     "pregen": "node --disable-warning=ExperimentalWarning src/cli/pregen.ts",
     "test": "node --disable-warning=ExperimentalWarning --test test/*.test.ts",
     "typecheck": "tsc --noEmit",
-    "template": "node --disable-warning=ExperimentalWarning src/cli/template.ts"
+    "template": "node --disable-warning=ExperimentalWarning src/cli/template.ts",
+    "cards": "node --disable-warning=ExperimentalWarning src/cli/cards.ts"
   },
   "engines": {
     "node": ">=24"

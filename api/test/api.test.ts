@@ -44,6 +44,17 @@ test('校验能发现缺挖空标记、音节不一致与 key 重复', () => {
   assert.equal(errs.length, 3, errs.join('\n'));
 });
 
+test('带连字符和空格的词，音节只比对字母', () => {
+  const ok: ContentFile = {
+    textbook: { code: 't', name: 't' },
+    units: [{ seq: 1, title: 'U1', words: [
+      { key: 'a', headword: 'high-tech', meaning: '高科技的', syllables: 'high-tech' },
+      { key: 'b', headword: 'the Olympics', meaning: '奥运会', syllables: 'the-O-lym-pics' },
+    ] }],
+  };
+  assert.deepEqual(validateContent(ok), []);
+});
+
 test('未登录访问返回 401', async () => {
   const { app } = setup();
   const r = await app.inject({ method: 'GET', url: '/api/me' });

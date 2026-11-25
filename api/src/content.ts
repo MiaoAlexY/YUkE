@@ -60,7 +60,9 @@ export function validateContent(c: ContentFile): string[] {
       seen(w.key, ww);
       if (!w.headword) errors.push(`${ww}：缺少 headword`);
       if (!w.meaning) errors.push(`${ww}：缺少 meaning`);
-      if (w.syllables && w.syllables.replace(/-/g, '').toLowerCase() !== w.headword?.replace(/\s/g, '').toLowerCase()) {
+      // 只比字母：high-tech 的音节写作 high-tech，the Olympics 写作 the-O-lym-pics
+      const letters = (s: string) => s.replace(/[^a-z]/gi, '').toLowerCase();
+      if (w.syllables && letters(w.syllables) !== letters(w.headword ?? '')) {
         errors.push(`${ww}：音节 ${w.syllables} 去掉连字符后与单词不一致`);
       }
       for (const s of w.sentences ?? []) {

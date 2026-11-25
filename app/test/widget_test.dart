@@ -7,7 +7,10 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:keyu_app/api.dart';
 import 'package:keyu_app/main.dart';
+import 'package:keyu_app/models.dart';
+import 'package:keyu_app/screens/exercises.dart';
 import 'package:keyu_app/speech.dart';
+import 'package:keyu_app/widgets.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -211,5 +214,39 @@ void main() {
     expect(find.textContaining('答对 5/6'), findsOneWidget);
     expect(calls, contains('POST /api/units/1/groups/0/complete'));
     await tester.pump(const Duration(seconds: 2)); // 等撒花动画结束
+  });
+
+  testWidgets('短语拼写：空格不做成字母块，自动补在拼出的部分里', (tester) async {
+    tester.view.physicalSize = const Size(1200, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    bool? result;
+    final word = Word(id: 9, headword: 'with ease', meaning: '轻而易举地', syllables: [], choices: []);
+    await tester.pumpWidget(AppScope(
+      api: Api(client: fakeBackend(), baseUrl: 'http://x'),
+      speech: Speech(),
+      child: MaterialApp(home: Scaffold(body: SingleChildScrollView(
+        child: TileStep(word: word, mode: TileMode.letters, onDone: (ok) => result = ok),
+      ))),
+    ));
+    await tester.pump();
+
+    // 8 个字母 + 2 个干扰字母，没有空格块
+    final tiles = find.byType(FilledButton).evaluate().map((e) => ((e.widget as FilledButton).child as Text).data);
+    expect(tiles.length, 10);
+    expect(tiles.contains(' '), isFalse);
+
+    for (final ch in 'with'.split('')) {
+      await tapTile(tester, ch);
+    }
+    expect(find.text('with '), findsOneWidget);
+    for (final ch in 'ease'.split('')) {
+      await tapTile(tester, ch);
+    }
+    await tester.pumpAndSettle();
+    expect(find.text('with ease'), findsOneWidget);
+    expect(find.text('答对了！'), findsOneWidget);
+    await tapText(tester, '继续');
+    expect(result, isTrue);
   });
 }

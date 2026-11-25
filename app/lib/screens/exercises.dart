@@ -261,7 +261,8 @@ class _TileStepState extends State<TileStep> {
       _target = w.syllables;
       _tiles = [...w.syllables]..shuffle(r);
     } else {
-      _target = w.headword.split('');
+      // 只拼字母；短语里的空格、连字符、撇号直接显示，不做成字母块
+      _target = w.headword.split('').where(_isLetter).toList();
       // 加两个干扰字母
       const letters = 'abcdefghijklmnopqrstuvwxyz';
       _tiles = [..._target, letters[r.nextInt(26)], letters[r.nextInt(26)]]..shuffle(r);
@@ -269,6 +270,26 @@ class _TileStepState extends State<TileStep> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) AppScope.of(context).speech.speak(w.headword);
     });
+  }
+
+  static bool _isLetter(String ch) => RegExp(r'[A-Za-z]').hasMatch(ch);
+
+  /// 已拼出的部分。字母模式下按单词原样插入空格、连字符等固定字符。
+  String _built() {
+    final picked = [for (final j in _picked) _tiles[j]];
+    if (widget.mode == TileMode.syllables) return picked.join(' · ');
+    final out = StringBuffer();
+    var k = 0;
+    for (final ch in widget.word.headword.split('')) {
+      if (!_isLetter(ch)) {
+        if (k > 0) out.write(ch);
+      } else if (k < picked.length) {
+        out.write(picked[k++]);
+      } else {
+        break;
+      }
+    }
+    return out.toString();
   }
 
   void _tap(int i) {
@@ -303,7 +324,7 @@ class _TileStepState extends State<TileStep> {
           border: Border(bottom: BorderSide(color: Theme.of(context).colorScheme.outline, width: 2)),
         ),
         child: Text(
-          _picked.map((j) => _tiles[j]).join(syll ? ' · ' : ''),
+          _built(),
           style: _wordStyle(context).copyWith(
             color: _result == null ? null : _result! ? Colors.green : Colors.red,
           ),
@@ -330,7 +351,7 @@ class _TileStepState extends State<TileStep> {
       if (_result != null)
         _Feedback(
           correct: _result!,
-          detail: _result! ? null : '正确：${_target.join(syll ? ' · ' : '')}',
+          detail: _result! ? null : '正确：${syll ? _target.join(' · ') : widget.word.headword}',
           onNext: () => widget.onDone(_result!),
         ),
     ]);
