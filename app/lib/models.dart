@@ -224,6 +224,45 @@ class Passage {
       j['note'] as String?, (j['lines'] as List).map((e) => PassageLine.fromJson(e as Map<String, dynamic>)).toList());
 }
 
+class PassageMark {
+  PassageMark(this.start, this.end, this.form, this.wordId, this.headword, this.meaning);
+  final int start, end, wordId;
+  final String form, headword, meaning;
+  factory PassageMark.fromJson(Map<String, dynamic> j) => PassageMark(
+        j['start'] as int, j['end'] as int, j['form'] as String, j['wordId'] as int,
+        j['headword'] as String, j['meaning'] as String);
+}
+
+class HighlightLine {
+  HighlightLine(this.seq, this.en, this.cn, this.marks);
+  final int seq;
+  final String en, cn;
+  final List<PassageMark> marks;
+  factory HighlightLine.fromJson(Map<String, dynamic> j) => HighlightLine(
+        j['seq'] as int, j['en'] as String, j['cn'] as String,
+        (j['marks'] as List).map((e) => PassageMark.fromJson(e as Map<String, dynamic>)).toList());
+}
+
+class HighlightPassage {
+  HighlightPassage(this.key, this.title, this.note, this.lines);
+  final String key, title;
+  final String? note;
+  final List<HighlightLine> lines;
+  factory HighlightPassage.fromJson(Map<String, dynamic> j) => HighlightPassage(
+        j['key'] as String, j['title'] as String, j['note'] as String?,
+        (j['lines'] as List).map((e) => HighlightLine.fromJson(e as Map<String, dynamic>)).toList());
+}
+
+class HighlightSet {
+  HighlightSet(this.index, this.notice, this.passages);
+  final int index;
+  final String notice;
+  final List<HighlightPassage> passages;
+  factory HighlightSet.fromJson(Map<String, dynamic> j) => HighlightSet(
+        j['index'] as int, j['notice'] as String,
+        (j['passages'] as List).map((e) => HighlightPassage.fromJson(e as Map<String, dynamic>)).toList());
+}
+
 class PassageSet {
   PassageSet(this.unitId, this.title, this.notice, this.passages);
   final int unitId;

@@ -125,3 +125,27 @@ export function linkTimeLimitSeconds(pairs: number): number {
   if (pairs <= 0) return LINK_MIN_SECONDS;
   return Math.max(LINK_MIN_SECONDS, pairs * LINK_SECONDS_PER_PAIR);
 }
+
+const isLatinLetter = (ch: string | undefined) => !!ch && /[A-Za-z]/.test(ch);
+
+/**
+ * 在一句英文里定位教研标出的实际词形。
+ * 只认整段相同的写法，不按原形去套变形（discover 对不上 discovered，practice 对不上 practices）。
+ * start1 是从 1 开始的字符位置；词形只出现一次时可以不填。
+ */
+export function locateForm(en: string, form: string, start1?: number): { start: number; end: number } {
+  if (!form) throw new Error('缺少词形');
+  const okAt = (i: number) =>
+    i >= 0 && i + form.length <= en.length && en.startsWith(form, i) && !isLatinLetter(en[i - 1]) && !isLatinLetter(en[i + form.length]);
+  if (start1 != null) {
+    if (!Number.isInteger(start1) || start1 < 1) throw new Error('起始位置须为正整数');
+    const i = start1 - 1;
+    if (!okAt(i)) throw new Error(`起始位置 ${start1} 处不是「${form}」`);
+    return { start: i, end: i + form.length };
+  }
+  const hits: number[] = [];
+  for (let i = 0; i <= en.length - form.length; i++) if (okAt(i)) hits.push(i);
+  if (hits.length === 0) throw new Error(`词形「${form}」不在这一句里`);
+  if (hits.length > 1) throw new Error(`词形「${form}」出现多次，请填起始位置`);
+  return { start: hits[0], end: hits[0] + form.length };
+}

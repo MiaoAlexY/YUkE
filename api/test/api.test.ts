@@ -292,7 +292,8 @@ test('学习计划档位可配，课文跟读只记原创示例句', async () =>
   assert.match(passages.notice, /原创示例/);
   assert.equal(passages.passages.length, 1);
   assert.match(passages.passages[0].note, /非教材原文/);
-  assert.equal(passages.passages[0].lines.length, 4);
+  assert.equal(passages.passages[0].lines.length, 6);
+  assert.equal(passages.passages[0].lines[0].marks, undefined);
   assert.equal(passages.passages[0].lines[0].seq, 1);
 
   const follow = (seq: number) => app.inject({
@@ -344,6 +345,45 @@ test('重新导入去掉课文后，旧课文删除；说明须标明原创', as
       passages: [{ key: 'p', title: '课文', lines: [{ en: 'A cat.', cn: '一只猫。' }] }] }],
   };
   assert.ok(validateContent(bare).some((e) => e.includes('原创')));
+});
+
+test('课文高亮只标出本组词的实际词形', async () => {
+  const { app, db } = setup();
+  const auth = await login(app);
+  const unitId = (await app.inject({ method: 'GET', url: '/api/textbooks', headers: auth })).json()[0].units[0].id;
+  assert.equal((await app.inject({ method: 'GET', url: `/api/units/${unitId}/groups/0/highlights`, headers: auth })).statusCode, 403);
+
+  await studied(app, auth, unitId);
+  assert.equal((await app.inject({ method: 'POST', url: `/api/units/${unitId}/groups/0/complete`, headers: auth })).statusCode, 200);
+  const body = (await app.inject({ method: 'GET', url: `/api/units/${unitId}/groups/0/highlights`, headers: auth })).json();
+  const forms = body.passages.flatMap((p: { lines: { marks: { form: string }[] }[] }) =>
+    p.lines.flatMap((l) => l.marks.map((m) => m.form))).sort();
+  assert.deepEqual(forms, ['discovered', 'improve', 'memory', 'patient', 'practice']);
+  const practices = body.passages[0].lines.find((l: { en: string }) => l.en.includes('practices'));
+  assert.equal(practices.marks.length, 0);
+  const discovered = body.passages[0].lines.flatMap((l: { marks: { form: string; headword: string; meaning: string; start: number }[] }) => l.marks)
+    .find((m: { form: string }) => m.form === 'discovered');
+  assert.equal(discovered.headword, 'discover');
+  assert.equal(discovered.meaning, '发现');
+  assert.equal(discovered.start, 'She discovered a patient way to improve her memory.'.indexOf('discovered'));
+
+  assert.equal((await app.inject({ method: 'GET', url: `/api/units/${unitId}/groups/1/highlights`, headers: auth })).statusCode, 403);
+  await studied(app, auth, unitId, 1);
+  assert.equal((await app.inject({ method: 'POST', url: `/api/units/${unitId}/groups/1/complete`, headers: auth })).statusCode, 200);
+  const g1 = (await app.inject({ method: 'GET', url: `/api/units/${unitId}/groups/1/highlights`, headers: auth })).json();
+  const forms1 = g1.passages.flatMap((p: { lines: { marks: { form: string }[] }[] }) =>
+    p.lines.flatMap((l) => l.marks.map((m) => m.form)));
+  assert.deepEqual(forms1, ['increase']);
+
+  const bad: ContentFile = structuredClone(sample);
+  bad.units[0].passages![0].marks = [{ line: 5, wordKey: 's1-discover', form: 'discover' }];
+  assert.ok(validateContent(bad).some((e) => e.includes('discover') && e.includes('不在这一句里')));
+
+  assert.ok((db.prepare('SELECT COUNT(*) AS n FROM passage_mark').get() as { n: number }).n >= 6);
+  const cleared: ContentFile = structuredClone(sample);
+  cleared.units[0].passages![0].marks = [];
+  importContent(db, cleared);
+  assert.equal((db.prepare('SELECT COUNT(*) AS n FROM passage_mark').get() as { n: number }).n, 0);
 });
 
 test('未解锁分组的真题不能作答，也不泄答案', async () => {

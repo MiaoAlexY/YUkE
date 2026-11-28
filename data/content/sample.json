@@ -75,7 +75,17 @@
             { "en": "A new word becomes familiar after you hear it and say it.", "cn": "一个生词要先听、再说，才会变熟。" },
             { "en": "Cover the Chinese and try to say the sentence yourself.", "cn": "盖住中文，试着自己把句子说出来。" },
             { "en": "Then uncover it and check what you missed.", "cn": "再揭开，看看自己漏了什么。" },
-            { "en": "Short practice every day is better than one long session.", "cn": "每天短练，比一次学很久更有用。" }
+            { "en": "Short practice every day is better than one long session.", "cn": "每天短练，比一次学很久更有用。" },
+            { "en": "She discovered a patient way to improve her memory.", "cn": "她发现了一种耐心提高记忆的方法。" },
+            { "en": "Daily practices can increase what you keep.", "cn": "每天的那些练习，可以让你记住更多。" }
+          ],
+          "marks": [
+            { "line": 4, "wordKey": "s1-practice", "form": "practice" },
+            { "line": 5, "wordKey": "s1-discover", "form": "discovered" },
+            { "line": 5, "wordKey": "s1-patient", "form": "patient" },
+            { "line": 5, "wordKey": "s1-improve", "form": "improve" },
+            { "line": 5, "wordKey": "s1-memory", "form": "memory" },
+            { "line": 6, "wordKey": "s1-increase", "form": "increase" }
           ]
         }
       ]

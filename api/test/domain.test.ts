@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  addDays, answerMatches, groupRange, groupSizes, linkTimeLimitSeconds, localDate, matchBoards,
+  addDays, answerMatches, groupRange, groupSizes, linkTimeLimitSeconds, localDate, locateForm, matchBoards,
   nextReview, parseBlank, streak,
 } from '../src/domain.ts';
 
@@ -42,6 +42,17 @@ test('连续打卡天数', () => {
 test('解析挖空标记', () => {
   assert.deepEqual(parseBlank('We [[discovered]] it.'), { before: 'We ', answer: 'discovered', after: ' it.' });
   assert.throws(() => parseBlank('no marker'));
+});
+
+test('课文标注只认实际词形', () => {
+  const en = 'She discovered a patient way to improve her memory.';
+  assert.equal(locateForm(en, 'discovered').start, en.indexOf('discovered'));
+  assert.throws(() => locateForm(en, 'discover'), /不在这一句里/);
+  assert.throws(() => locateForm('Daily practices can increase what you keep.', 'practice'), /不在这一句里/);
+  const twice = 'practice, then practice';
+  assert.throws(() => locateForm(twice, 'practice'), /起始位置/);
+  assert.equal(locateForm(twice, 'practice', 1).start, 0);
+  assert.equal(locateForm(twice, 'practice', twice.lastIndexOf('practice') + 1).start, twice.lastIndexOf('practice'));
 });
 
 test('消消乐分局固定对数，连连看时限有下限', () => {

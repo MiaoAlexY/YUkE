@@ -250,6 +250,58 @@ export function buildApp(db: DB, cfg: Config = defaultConfig, now: () => Date = 
     };
   });
 
+  // 学完本组后看课文高亮。只返回本组词、且由教研标出的实际词形。
+  // 消消乐是否必须先打完才开放，解锁判定表仍待确认，这里与消消乐相同：学完本组即可看。
+  app.get('/api/units/:unitId/groups/:index/highlights', async (req) => {
+    const user = auth(req);
+    const p = req.params as { unitId: string; index: string };
+    const unit = requireUnit(intParam(p.unitId, 'unitId'));
+    const index = intParam(p.index, 'index');
+    const words = unitWords(unit.id);
+    const sizes = groupSizes(words.length, cfg.groupSize, cfg.groupMode);
+    if (index >= sizes.length) throw new HttpError(404, '分组不存在');
+    if (!completedGroups(user.id, unit.id).has(index)) throw new HttpError(403, '请先学完这一组');
+    const [s, e] = groupRange(sizes, index);
+    const passages = db.prepare('SELECT id, key, title, note FROM passage WHERE unit_id = ? ORDER BY seq, id')
+      .all(unit.id) as { id: number; key: string; title: string; note: string | null }[];
+    const linesOf = db.prepare('SELECT seq, en, cn FROM passage_line WHERE passage_id = ? ORDER BY seq, id');
+    const marksOf = db.prepare(
+      `SELECT pm.line_seq AS lineSeq, pm.start_at AS startAt, pm.form, w.id AS wordId, w.headword, w.meaning
+       FROM passage_mark pm JOIN word w ON w.id = pm.word_id
+       WHERE pm.passage_id = ? AND w.seq BETWEEN ? AND ?
+       ORDER BY pm.line_seq, pm.start_at`,
+    );
+    const out = [];
+    for (const passage of passages) {
+      const lines = linesOf.all(passage.id) as { seq: number; en: string; cn: string }[];
+      const marks = marksOf.all(passage.id, s + 1, e) as {
+        lineSeq: number; startAt: number; form: string; wordId: number; headword: string; meaning: string;
+      }[];
+      if (marks.length === 0) continue;
+      const byLine = new Map<number, typeof marks>();
+      for (const m of marks) {
+        const list = byLine.get(m.lineSeq) ?? [];
+        list.push(m);
+        byLine.set(m.lineSeq, list);
+      }
+      out.push({
+        key: passage.key, title: passage.title, note: passage.note,
+        lines: lines.map((line) => ({
+          seq: line.seq, en: line.en, cn: line.cn,
+          marks: (byLine.get(line.seq) ?? []).map((m) => ({
+            start: m.startAt, end: m.startAt + m.form.length, form: m.form,
+            wordId: m.wordId, headword: m.headword, meaning: m.meaning,
+          })),
+        })),
+      });
+    }
+    return {
+      index,
+      notice: '只高亮内容里标出的实际词形，不按单词原形自动扫描。学完本组即可查看。',
+      passages: out,
+    };
+  });
+
   app.post('/api/units/:unitId/follow', async (req) => {
     const user = auth(req);
     const unit = requireUnit(intParam((req.params as { unitId: string }).unitId, 'unitId'));

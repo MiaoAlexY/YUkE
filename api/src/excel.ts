@@ -9,6 +9,7 @@
 
 import ExcelJS from 'exceljs';
 import type { ContentFile, PassageInput, QuestionInput, SentenceInput, WordInput } from './content.ts';
+import { locateForm } from './domain.ts';
 
 const SHEETS = {
   textbook: { name: '教材', columns: ['代码', '名称'] },
@@ -16,6 +17,7 @@ const SHEETS = {
   sentences: { name: '课外原句', columns: ['单元序号', '单词', '原句编号', '原句', '翻译', 'AI讲解', '审核状态'] },
   questions: { name: '真题', columns: ['单元序号', '单词', '题目编号', '题型', '题干', '选项A', '选项B', '选项C', '选项D', '答案', '解析'] },
   passages: { name: '课文', columns: ['单元序号', '课文编号', '课文标题', '说明', '句序', '英文', '中文'] },
+  marks: { name: '课文标注', columns: ['单元序号', '课文编号', '句序', '单词', '词形', '起始位置'] },
 } as const;
 
 const NOTES: Record<string, string> = {
@@ -30,6 +32,8 @@ const NOTES: Record<string, string> = {
   '说明': '未获教材授权前只填原创示例，并在这里写明「原创示例，非教材原文」',
   '英文': '一句一行。不要粘贴未授权的课文原文',
   '中文': '这一句的中文，供对照和遮盖',
+  '词形': '这一句里实际写出的样子，如 discovered。不要只填原形，程序不会按原形自动去配',
+  '起始位置': '词形在这句英文里的第几个字符，从 1 开始。只出现一次可以留空',
 };
 
 // ---------- 导出 ----------
@@ -56,9 +60,14 @@ export async function contentToXlsx(c: ContentFile): Promise<Buffer> {
   const ss = sheet(SHEETS.sentences, [9, 16, 24, 50, 36, 60, 10]);
   const qs = sheet(SHEETS.questions, [9, 16, 24, 8, 50, 14, 14, 14, 14, 10, 40]);
   const ps = sheet(SHEETS.passages, [9, 24, 28, 36, 8, 56, 36]);
+  const ms = sheet(SHEETS.marks, [9, 24, 8, 16, 18, 12]);
   for (const u of c.units) {
     for (const p of u.passages ?? []) {
       p.lines.forEach((line, n) => ps.addRow([u.seq, p.key, p.title, n === 0 ? p.note : undefined, n + 1, line.en, line.cn]));
+      for (const m of p.marks ?? []) {
+        const word = u.words.find((w) => w.key === m.wordKey);
+        ms.addRow([u.seq, p.key, m.line, word?.headword ?? m.wordKey, m.form, m.start]);
+      }
     }
     for (const w of u.words) {
       ws.addRow([u.seq, u.title, w.key, w.headword, w.phonetic, w.pos, w.meaning, w.syllables, w.exampleEn, w.exampleCn, w.image]);
@@ -74,7 +83,7 @@ export async function contentToXlsx(c: ContentFile): Promise<Buffer> {
       }
     }
   }
-  for (const s of [ss, qs, ws, ps]) s.eachRow((row) => (row.alignment = { wrapText: true, vertical: 'top' }));
+  for (const s of [ss, qs, ws, ps, ms]) s.eachRow((row) => (row.alignment = { wrapText: true, vertical: 'top' }));
   return Buffer.from(await wb.xlsx.writeBuffer());
 }
 
@@ -280,10 +289,55 @@ export async function xlsxToContent(buf: Buffer): Promise<XlsxParseResult> {
     const n = Number(r.get('句序'));
     passage.lines.push({ en, cn, seq: Number.isInteger(n) && n > 0 ? n : passage.lines.length + 1 } as PassageInput['lines'][number] & { seq: number });
   }
+
+  // 课文标注：没有这张表时不改已有标注。有表时，没写到的课文清空标注。
+  const markSheet = wb.getWorksheet(SHEETS.marks.name);
+  if (markSheet) {
+    for (const list of passageDraft.values()) for (const p of list) p.marks = [];
+    for (const r of readSheet(wb, SHEETS.marks, errors, false)) {
+      const where = `「课文标注」第 ${r.line} 行`;
+      const seq = Number(r.get('单元序号'));
+      const list = passageDraft.get(seq);
+      const passage = list?.find((p) => p.key === r.get('课文编号'));
+      if (!passage) {
+        errors.push(`${where}：课文编号 ${r.get('课文编号') || '（空）'} 在单元 ${r.get('单元序号')} 中不存在`);
+        continue;
+      }
+      const word = findWord(r, where);
+      if (!word) continue;
+      const form = r.get('词形');
+      const n = Number(r.get('句序'));
+      const lines = passage.lines as (PassageInput['lines'][number] & { seq: number })[];
+      const line = lines.find((l) => l.seq === n);
+      if (!line) {
+        errors.push(`${where}：句序 ${r.get('句序')} 在课文 ${passage.key} 中不存在`);
+        continue;
+      }
+      const startText = r.get('起始位置');
+      const start = startText ? Number(startText) : undefined;
+      if (startText && !Number.isInteger(start)) {
+        errors.push(`${where}：起始位置须为正整数`);
+        continue;
+      }
+      try {
+        locateForm(line.en, form, start);
+      } catch (e) {
+        errors.push(`${where}：${e instanceof Error ? e.message : '词形无法定位'}`);
+        continue;
+      }
+      (passage.marks ??= []).push({ line: n, wordKey: word.key, form, ...(start ? { start } : {}) });
+    }
+  }
+
   for (const list of passageDraft.values()) {
     for (const p of list) {
       const lines = p.lines as (PassageInput['lines'][number] & { seq: number })[];
       lines.sort((a, b) => a.seq - b.seq);
+      const seqToPos = new Map(lines.map((l, i) => [l.seq, i + 1]));
+      for (const m of p.marks ?? []) {
+        const pos = seqToPos.get(m.line);
+        if (pos) m.line = pos;
+      }
       p.lines = lines.map(({ en, cn }) => ({ en, cn }));
     }
   }

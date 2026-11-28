@@ -4,6 +4,7 @@ import '../models.dart';
 import '../widgets.dart';
 import 'exercises.dart';
 import 'follow.dart';
+import 'highlight.dart';
 import 'match.dart';
 
 /// 一组单词的学习流程：
@@ -232,6 +233,13 @@ class _StudyScreenState extends State<StudyScreen> {
             builder: (_) => MatchScreen(unitId: widget.unitId, index: widget.index),
           )),
           child: const Text('玩本组消消乐'),
+        ),
+        const SizedBox(height: 8),
+        OutlinedButton(
+          onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
+            builder: (_) => HighlightScreen(unitId: widget.unitId, index: widget.index, title: '本组'),
+          )),
+          child: const Text('看本组词在课文里'),
         ),
         const SizedBox(height: 12),
         if (d.nextIndex != null)
