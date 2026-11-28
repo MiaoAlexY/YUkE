@@ -1,6 +1,7 @@
 // 试用数据统计：回答「一组词学得完吗、要多久、卡在哪一步、哪些词最难」。
 
 import type { DB } from './db.ts';
+import { PRACTICE_LABEL } from './domain.ts';
 
 /** 单步用时超过这个值视为离开，不计入平均，求和时按此封顶 */
 export const IDLE_MS = 5 * 60 * 1000;
@@ -30,6 +31,7 @@ export function buildReport(db: DB) {
        UNION SELECT user_id, unit_id, group_index FROM group_progress)`).n,
     completedGroups: one<{ n: number }>('SELECT COUNT(*) AS n FROM group_progress').n,
     inProgressGroups: one<{ n: number }>('SELECT COUNT(*) AS n FROM group_session').n,
+    matchCleared: one<{ n: number }>("SELECT COUNT(*) AS n FROM module_progress WHERE module = 'match'").n,
   };
 
   // 完成一组的学习时长（分钟）：该组全部步骤用时之和，单步按 IDLE_MS 封顶；重学的组会累加
@@ -63,6 +65,14 @@ export function buildReport(db: DB) {
     stoppedAfter[k] = (stoppedAfter[k] ?? 0) + 1;
   }
 
+  const practiceRows = all<{ mode: string; n: number; correct: number; total: number; wrong: number }>(
+    `SELECT mode, COUNT(*) AS n, COALESCE(SUM(correct), 0) AS correct, COALESCE(SUM(total), 0) AS total,
+            COALESCE(SUM(wrong), 0) AS wrong
+     FROM practice_session GROUP BY mode`,
+  );
+  const practiceOrder = Object.keys(PRACTICE_LABEL);
+  practiceRows.sort((a, b) => practiceOrder.indexOf(a.mode) - practiceOrder.indexOf(b.mode));
+
   const hardWords = all<{ headword: string; meaning: string; answered: number; wrong: number }>(
     `SELECT w.headword, w.meaning, COUNT(e.correct) AS answered, SUM(CASE WHEN e.correct = 0 THEN 1 ELSE 0 END) AS wrong
      FROM study_event e JOIN word w ON w.id = e.word_id WHERE e.correct IS NOT NULL
@@ -91,6 +101,10 @@ export function buildReport(db: DB) {
       accuracy: s.answered ? Math.round((s.correct / s.answered) * 100) : null, idleCount: s.idle,
     })),
     stoppedAfter: Object.entries(stoppedAfter).map(([kind, count]) => ({ kind, label: KIND_LABEL[kind] ?? '未知', count })),
+    practice: practiceRows.map((p) => ({
+      mode: p.mode, label: PRACTICE_LABEL[p.mode] ?? p.mode, count: p.n, wrong: p.wrong,
+      accuracy: p.total ? Math.round((p.correct / p.total) * 100) : null,
+    })),
     hardWords: hardWords.map((w) => ({ ...w, errorRate: Math.round((w.wrong / w.answered) * 100) })),
     users: users.map((u) => ({
       nickname: u.nickname, createdAt: u.created_at, completedGroups: u.groups,

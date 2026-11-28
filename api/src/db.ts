@@ -132,6 +132,32 @@ CREATE TABLE IF NOT EXISTS checkin (
   date TEXT NOT NULL,
   PRIMARY KEY (user_id, date)
 );
+
+-- 专项练习与消消乐的一次结果。注销账号时一并删除
+CREATE TABLE IF NOT EXISTS practice_session (
+  id INTEGER PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
+  unit_id INTEGER NOT NULL REFERENCES unit(id),
+  group_index INTEGER,                  -- NULL 表示本次练的是已解锁的全部词
+  mode TEXT NOT NULL,                   -- en2cn / cn2en / link / dictation / spell / match
+  correct INTEGER NOT NULL,
+  total INTEGER NOT NULL,
+  wrong INTEGER NOT NULL DEFAULT 0,     -- 点错或「不会」的次数，可以大于 total（连连看、消消乐）
+  duration_ms INTEGER NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_practice_user ON practice_session(user_id, unit_id);
+
+-- 模块解锁记录。match = 本组消消乐已打完一局。degraded 预留给课文背诵的降级完成，本路径写 0
+CREATE TABLE IF NOT EXISTS module_progress (
+  user_id INTEGER NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
+  unit_id INTEGER NOT NULL REFERENCES unit(id),
+  group_index INTEGER NOT NULL,
+  module TEXT NOT NULL,
+  completed_at TEXT NOT NULL,
+  degraded INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (user_id, unit_id, group_index, module)
+);
 `;
 
 export type DB = DatabaseSync;

@@ -1,4 +1,4 @@
-// HTTP 接口。MVP 范围：单词主路径最小闭环（分组学习、练习、原句填空、真题与错题本、打卡、复习）。
+// HTTP 接口。单词主路径，加上词表、专项练习和学完一组后的消消乐。
 
 import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import compress from '@fastify/compress';
@@ -12,7 +12,7 @@ import { config as defaultConfig } from './config.ts';
 import { registerAdmin } from './admin.ts';
 import { KIND_LABEL } from './report.ts';
 import {
-  answerMatches, firstReview, groupRange, groupSizes, localDate, nextReview, parseBlank, streak,
+  answerMatches, firstReview, groupRange, groupSizes, localDate, nextReview, parseBlank, PRACTICE_LABEL, streak,
 } from './domain.ts';
 
 type Config = typeof defaultConfig;
@@ -81,10 +81,10 @@ export function buildApp(db: DB, cfg: Config = defaultConfig, now: () => Date = 
   /** 单元内顺序解锁：第 0 组开放，其余须前一组已完成（已完成的组可随时回看） */
   const isUnlocked = (done: Set<number>, index: number) => index === 0 || done.has(index) || done.has(index - 1);
 
-  /** 「选」练习的四个释义选项：干扰项优先取同组，不足时取同单元 */
-  function meaningChoices(word: WordRow, pool: WordRow[]): string[] {
-    const others = shuffle(pool.filter((w) => w.id !== word.id && w.meaning !== word.meaning).map((w) => w.meaning));
-    return shuffle([word.meaning, ...[...new Set(others)].slice(0, 3)]);
+  /** 四选一：正确答案加最多 3 个不重复的干扰项。干扰项取 pool，不足 4 个就少几个 */
+  function optionList(correct: string, pool: string[]): string[] {
+    const others = shuffle(pool.filter((x) => x !== correct));
+    return shuffle([correct, ...[...new Set(others)].slice(0, 3)]);
   }
 
   function wordDto(w: WordRow, pool: WordRow[]) {
@@ -92,7 +92,8 @@ export function buildApp(db: DB, cfg: Config = defaultConfig, now: () => Date = 
       id: w.id, key: w.key, headword: w.headword, phonetic: w.phonetic, pos: w.pos, meaning: w.meaning,
       syllables: w.syllables ? w.syllables.split('-') : [w.headword],
       exampleEn: w.example_en, exampleCn: w.example_cn, image: w.image_url,
-      choices: meaningChoices(w, pool),
+      choices: optionList(w.meaning, pool.map((x) => x.meaning)),
+      headwordChoices: optionList(w.headword, pool.map((x) => x.headword)),
     };
   }
 
@@ -195,13 +196,64 @@ export function buildApp(db: DB, cfg: Config = defaultConfig, now: () => Date = 
         .all(user.id, unit.id) as { group_index: number; step: number; step_count: number }[])
         .map((r) => [r.group_index, Math.round((r.step / r.step_count) * 100)]),
     );
+    const matched = new Set(
+      (db.prepare(`SELECT group_index FROM module_progress WHERE user_id = ? AND unit_id = ? AND module = 'match'`)
+        .all(user.id, unit.id) as { group_index: number }[]).map((r) => r.group_index),
+    );
     return {
       unit: { id: unit.id, seq: unit.seq, title: unit.title },
       groups: sizes.map((size, index) => {
         const [s, e] = groupRange(sizes, index);
         return { index, size, completed: done.has(index), unlocked: isUnlocked(done, index),
+          matchCompleted: matched.has(index),
           percent: sessions.get(index) ?? null,
           preview: words.slice(s, e).map((w) => w.headword) };
+      }),
+    };
+  });
+
+  // 词表：已解锁的组给完整词卡（含看义选英的干扰项），未解锁的组只给单词，避免提前看到释义
+  app.get('/api/units/:unitId/words', async (req) => {
+    const user = auth(req);
+    const unit = requireUnit(intParam((req.params as { unitId: string }).unitId, 'unitId'));
+    const words = unitWords(unit.id);
+    const sizes = groupSizes(words.length, cfg.groupSize, cfg.groupMode);
+    const done = completedGroups(user.id, unit.id);
+    const t = today();
+    const learned = new Map(
+      (db.prepare('SELECT word_id, learned_at, due_date FROM user_word WHERE user_id = ?').all(user.id) as {
+        word_id: number; learned_at: string | null; due_date: string | null;
+      }[]).map((r) => [r.word_id, r]),
+    );
+    const groupAt = (offset: number) => {
+      let cursor = 0;
+      for (let g = 0; g < sizes.length; g++) {
+        if (offset < cursor + sizes[g]) return g;
+        cursor += sizes[g];
+      }
+      return Math.max(0, sizes.length - 1);
+    };
+    // 干扰项优先取本组；本组不足 4 个时只用已解锁的词，不把还锁着的组泄出去
+    const unlockedRows = words.filter((_, i) => isUnlocked(done, groupAt(i)));
+    return {
+      unit: { id: unit.id, seq: unit.seq, title: unit.title },
+      words: words.map((w, i) => {
+        const groupIndex = groupAt(i);
+        const unlocked = isUnlocked(done, groupIndex);
+        const row = learned.get(w.id);
+        const isLearned = Boolean(row?.learned_at);
+        const learnedToday = isLearned && localDate(new Date(row!.learned_at!), cfg.timeZone) === t;
+        const due = Boolean(row?.due_date && row.due_date <= t);
+        if (!unlocked) {
+          return { id: w.id, headword: w.headword, groupIndex, unlocked: false,
+            learned: false, learnedToday: false, due: false };
+        }
+        const [s, e] = groupRange(sizes, groupIndex);
+        const group = words.slice(s, e);
+        return {
+          ...wordDto(w, group.length >= 4 ? group : unlockedRows),
+          groupIndex, unlocked: true, learned: isLearned, learnedToday, due,
+        };
       }),
     };
   });
@@ -352,6 +404,57 @@ export function buildApp(db: DB, cfg: Config = defaultConfig, now: () => Date = 
     const dates = (db.prepare('SELECT date FROM checkin WHERE user_id = ?').all(user.id) as { date: string }[])
       .map((r) => r.date);
     return { streak: streak(dates, t), nextIndex: index + 1 < sizes.length ? index + 1 : null };
+  });
+
+  // 专项练习或消消乐结束时记一次。消消乐必须是已学完的组，并且消除本组全部词才记入模块进度
+  app.post('/api/units/:unitId/practice', async (req) => {
+    const user = auth(req);
+    const unit = requireUnit(intParam((req.params as { unitId: string }).unitId, 'unitId'));
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    const mode = String(b.mode ?? '');
+    if (!Object.hasOwn(PRACTICE_LABEL, mode)) throw new HttpError(400, 'mode 无效');
+    const correct = intParam(b.correct, 'correct');
+    const total = intParam(b.total, 'total');
+    const wrong = b.wrong == null ? total - correct : intParam(b.wrong, 'wrong');
+    const durationMs = Math.min(intParam(b.durationMs, 'durationMs'), 24 * 3600 * 1000);
+    if (total < 1 || correct > total) throw new HttpError(400, '练习数据无效');
+    const groupIndex = b.groupIndex == null ? null : intParam(b.groupIndex, 'groupIndex');
+    const words = unitWords(unit.id);
+    const sizes = groupSizes(words.length, cfg.groupSize, cfg.groupMode);
+    const done = completedGroups(user.id, unit.id);
+    if (groupIndex != null && groupIndex >= sizes.length) throw new HttpError(404, '分组不存在');
+    const cleared = b.cleared === true;
+    if (mode === 'match') {
+      if (groupIndex == null) throw new HttpError(400, '消消乐须指定分组');
+      if (!done.has(groupIndex)) throw new HttpError(403, '请先学完这一组');
+      if (cleared && (total !== sizes[groupIndex] || correct !== total)) {
+        throw new HttpError(400, '须消除本组全部单词');
+      }
+      if (total > sizes[groupIndex]) throw new HttpError(400, '练习数据无效');
+    } else if (groupIndex == null) {
+      const unlocked = sizes.reduce((n, size, i) => n + (isUnlocked(done, i) ? size : 0), 0);
+      if (total > unlocked) throw new HttpError(400, '练习数据无效');
+    } else if (!isUnlocked(done, groupIndex) || total > sizes[groupIndex]) {
+      if (!isUnlocked(done, groupIndex)) throw new HttpError(403, '请先完成上一组');
+      throw new HttpError(400, '练习数据无效');
+    }
+    const ts = now().toISOString();
+    tx(db, () => {
+      db.prepare(
+        `INSERT INTO practice_session (user_id, unit_id, group_index, mode, correct, total, wrong, duration_ms, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(user.id, unit.id, groupIndex, mode, correct, total, wrong, durationMs, ts);
+      if (mode === 'match' && cleared && groupIndex != null) {
+        db.prepare(
+          `INSERT OR IGNORE INTO module_progress (user_id, unit_id, group_index, module, completed_at, degraded)
+           VALUES (?, ?, ?, 'match', ?, 0)`,
+        ).run(user.id, unit.id, groupIndex, ts);
+      }
+    });
+    const recorded = db.prepare(
+      `SELECT 1 FROM module_progress WHERE user_id = ? AND unit_id = ? AND group_index = ? AND module = 'match'`,
+    ).get(user.id, unit.id, groupIndex ?? -1);
+    return { ok: true, matchCompleted: Boolean(recorded) };
   });
 
   app.get('/api/review/today', async (req) => {

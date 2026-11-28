@@ -176,11 +176,13 @@ class _ImagePlaceholder extends StatelessWidget {
   }
 }
 
-/// 选：看英文选中文释义（四选一）
+/// 选：默认看英文选中文。专项练习可反过来看义选英，并允许「不会，直接看答案」
 class ChooseStep extends StatefulWidget {
-  const ChooseStep({super.key, required this.word, required this.onDone});
+  const ChooseStep({super.key, required this.word, required this.onDone, this.askHeadword = false, this.allowGiveUp = false});
   final Word word;
   final ValueChanged<bool> onDone;
+  final bool askHeadword;
+  final bool allowGiveUp;
 
   @override
   State<ChooseStep> createState() => _ChooseStepState();
@@ -188,29 +190,36 @@ class ChooseStep extends StatefulWidget {
 
 class _ChooseStepState extends State<ChooseStep> {
   String? _picked;
+  bool _gaveUp = false;
 
   @override
   Widget build(BuildContext context) {
     final w = widget.word;
-    final answered = _picked != null;
-    final correct = _picked == w.meaning;
+    final askEn = widget.askHeadword;
+    final answer = askEn ? w.headword : w.meaning;
+    final options = askEn ? w.headwordChoices : w.choices;
+    final answered = _gaveUp || _picked != null;
+    final correct = !_gaveUp && _picked == answer;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      const Text('选出正确的中文意思', style: TextStyle(fontSize: 18), textAlign: TextAlign.center),
+      Text(askEn ? '选出正确的英文单词' : '选出正确的中文意思', style: const TextStyle(fontSize: 18), textAlign: TextAlign.center),
       _gap,
-      Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-        Flexible(child: Text(w.headword, style: _wordStyle(context))),
-        const SizedBox(width: 8),
-        SpeakButton(text: w.headword),
-      ]),
+      if (askEn)
+        Text('${w.pos ?? ''} ${w.meaning}'.trim(), style: Theme.of(context).textTheme.headlineSmall, textAlign: TextAlign.center)
+      else
+        Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+          Flexible(child: Text(w.headword, style: _wordStyle(context))),
+          const SizedBox(width: 8),
+          SpeakButton(text: w.headword),
+        ]),
       _gap,
-      for (final c in w.choices)
+      for (final c in options)
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 6),
           child: OutlinedButton(
             style: OutlinedButton.styleFrom(
               backgroundColor: !answered
                   ? null
-                  : c == w.meaning
+                  : c == answer
                       ? Colors.green.withValues(alpha: 0.15)
                       : c == _picked
                           ? Colors.red.withValues(alpha: 0.15)
@@ -220,14 +229,24 @@ class _ChooseStepState extends State<ChooseStep> {
                 ? null
                 : () {
                     setState(() => _picked = c);
-                    if (c != w.meaning) AppScope.of(context).api.reportMistake(w.id);
+                    if (c != answer) AppScope.of(context).api.reportMistake(w.id);
                   },
             child: Text(c),
           ),
         ),
+      if (widget.allowGiveUp && !answered) ...[
+        _gap,
+        OutlinedButton(
+          onPressed: () {
+            AppScope.of(context).api.reportMistake(w.id);
+            setState(() => _gaveUp = true);
+          },
+          child: const Text('不会，直接看答案'),
+        ),
+      ],
       if (answered) ...[
         _gap,
-        _Feedback(correct: correct, detail: correct ? null : '正确答案：${w.meaning}', onNext: () => widget.onDone(correct)),
+        _Feedback(correct: correct, detail: correct ? null : '正确答案：$answer', onNext: () => widget.onDone(correct)),
       ],
     ]);
   }

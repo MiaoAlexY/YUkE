@@ -97,6 +97,17 @@ class Api {
   Future<GroupContent> group(int unitId, int index) async =>
       GroupContent.fromJson(await _send('GET', '/api/units/$unitId/groups/$index') as Map<String, dynamic>);
 
+  Future<UnitLexicon> lexicon(int unitId) async =>
+      UnitLexicon.fromJson(await _send('GET', '/api/units/$unitId/words') as Map<String, dynamic>);
+
+  /// 专项练习或消消乐结束时上报。失败由调用方提示
+  Future<void> submitPractice({required int unitId, int? groupIndex, required String mode, required int correct,
+      required int total, required int wrong, required int durationMs, bool cleared = false}) =>
+      _send('POST', '/api/units/$unitId/practice', {
+        'mode': mode, 'groupIndex': groupIndex, 'correct': correct, 'total': total, 'wrong': wrong,
+        'durationMs': durationMs, 'cleared': cleared,
+      });
+
   /// 保存学到一半的进度。失败只返回 false，不打断学习
   Future<bool> saveProgress(int unitId, int index,
       {required int step, required int stepCount, required int correct, required int answered}) async {
