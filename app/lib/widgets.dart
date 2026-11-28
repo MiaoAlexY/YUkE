@@ -5,19 +5,25 @@ import 'dart:math';
 import 'package:material_ui/material_ui.dart';
 
 import 'api.dart';
+import 'follow_score.dart';
 import 'speech.dart';
 import 'voice.dart';
 
 class AppScope extends InheritedWidget {
-  const AppScope({super.key, required this.api, required this.speech, required this.voice, required super.child});
+  const AppScope({super.key, required this.api, required this.speech, required this.voice, required super.child,
+      this.scorer = const LocalEnergyScorer()});
   final Api api;
   final Speech speech;
   final Voice voice;
 
+  /// 跟读打分。默认是本地音量估算，可换成以后的评测实现。
+  final FollowScorer scorer;
+
   static AppScope of(BuildContext context) => context.dependOnInheritedWidgetOfExactType<AppScope>()!;
 
   @override
-  bool updateShouldNotify(AppScope oldWidget) => api != oldWidget.api || speech != oldWidget.speech || voice != oldWidget.voice;
+  bool updateShouldNotify(AppScope oldWidget) =>
+      api != oldWidget.api || speech != oldWidget.speech || voice != oldWidget.voice || scorer != oldWidget.scorer;
 }
 
 /// 平板上限制内容宽度并居中，手机上铺满

@@ -1,8 +1,9 @@
-// 跟读：先听标准发音，再录音，可回放「我的发音」。不评分。
-// 麦克风不可用时仍可继续，避免卡住学习。
+// 跟读：先听标准发音，再录音，可回放「我的发音」，并用本地音量给出估算分。
+// 没有麦克风、或没采到音量时不打分，仍可继续。
 
 import 'package:material_ui/material_ui.dart';
 
+import '../follow_score.dart';
 import '../widgets.dart';
 import 'exercises.dart';
 
@@ -25,6 +26,8 @@ class _FollowBoxState extends State<FollowBox> {
   bool _blocked = false;
   String? _clip;
   bool _playingMine = false;
+  FollowScore? _score;
+  bool _unscoredClip = false;
 
   @override
   void initState() {
@@ -41,9 +44,12 @@ class _FollowBoxState extends State<FollowBox> {
     if (_recording) {
       final clip = await voice.stop();
       if (!mounted) return;
+      final score = clip == null ? null : AppScope.of(context).scorer.score(widget.speakText, voice.samples);
       setState(() {
         _recording = false;
         _clip = clip ?? _clip;
+        _score = score;
+        _unscoredClip = clip != null && score == null;
         if (clip == null) _blocked = true;
       });
       return;
@@ -84,7 +90,7 @@ class _FollowBoxState extends State<FollowBox> {
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Text(widget.title, style: const TextStyle(fontSize: 18), textAlign: TextAlign.center),
       const SizedBox(height: 8),
-      const Text('先听标准发音，再试着说一遍。录音只留在这台设备上，不评分。', textAlign: TextAlign.center),
+      const Text('先听标准发音，再试着说一遍。录音只留在这台设备上。', textAlign: TextAlign.center),
       const SizedBox(height: 16),
       if (widget.headline != null)
         Text(widget.headline!, style: Theme.of(context).textTheme.headlineMedium, textAlign: TextAlign.center),
@@ -99,6 +105,18 @@ class _FollowBoxState extends State<FollowBox> {
         onPressed: _toggle,
         child: Text(_recording ? '停止录音' : '开始录音'),
       ),
+      if (_score != null) ...[
+        const SizedBox(height: 12),
+        Text('本地估算 ${_score!.overall} 分', style: Theme.of(context).textTheme.titleLarge, textAlign: TextAlign.center),
+        Text('完整度 ${_score!.completeness} · 流畅度 ${_score!.fluency}', textAlign: TextAlign.center),
+        const Text('准确度暂不评估', textAlign: TextAlign.center),
+        Text(_score!.hint, textAlign: TextAlign.center),
+        const Text('这是本机音量估算，不是发音准确度，也不上传录音。', textAlign: TextAlign.center),
+      ] else if (_unscoredClip)
+        const Padding(
+          padding: EdgeInsets.only(top: 12),
+          child: Text('这次没采到音量，暂时不打分。可以听自己的发音，或再试一次。', textAlign: TextAlign.center),
+        ),
       if (_clip != null) ...[
         const SizedBox(height: 8),
         OutlinedButton(onPressed: _playingMine ? null : _playMine, child: const Text('听我的发音')),

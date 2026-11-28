@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:keyu_app/api.dart';
+import 'package:keyu_app/follow_score.dart';
 import 'package:keyu_app/main.dart';
 import 'package:keyu_app/screens/follow.dart';
 import 'package:keyu_app/screens/passage.dart';
@@ -100,7 +101,7 @@ void main() {
     _followed.clear();
   });
 
-  testWidgets('跟读可以录音并回放，不评分', (tester) async {
+  testWidgets('跟读可以录音并回放；没采到音量时不打分', (tester) async {
     tester.view.physicalSize = const Size(1200, 2000);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -109,7 +110,7 @@ void main() {
     await tester.pumpWidget(_box(ReadStep(word: 'habit', onDone: () => continued = true), voice));
     await tester.pumpAndSettle();
     expect(find.text('跟读这个单词'), findsOneWidget);
-    expect(find.textContaining('不评分'), findsOneWidget);
+    expect(find.textContaining('录音只留在这台设备上'), findsOneWidget);
 
     await tester.tap(find.text('开始录音'));
     await tester.pump();
@@ -117,12 +118,50 @@ void main() {
     await tester.tap(find.text('停止录音'));
     await tester.pumpAndSettle();
     expect(voice.recording, isFalse);
+    expect(find.textContaining('没采到音量'), findsOneWidget);
+    expect(find.textContaining('本地估算'), findsNothing);
     await tester.tap(find.text('听我的发音'));
     await tester.pumpAndSettle();
     expect(voice.lastPlayed, 'mem-1');
     await tester.tap(find.text('继续'));
     await tester.pump();
     expect(continued, isTrue);
+  });
+
+  testWidgets('有声音时给出本地估算分，仍然可以继续', (tester) async {
+    tester.view.physicalSize = const Size(1200, 2200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final voice = MemoryVoice(script: [for (var t = 0; t <= 800; t += 100) LevelSample(t, -15)]);
+    var continued = false;
+    await tester.pumpWidget(_box(ReadStep(word: 'habit', onDone: () => continued = true), voice));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('开始录音'));
+    await tester.pump();
+    await tester.tap(find.text('停止录音'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('本地估算'), findsOneWidget);
+    expect(find.text('准确度暂不评估'), findsOneWidget);
+    expect(find.text('读得不错'), findsOneWidget);
+    expect(find.text('继续'), findsOneWidget);
+    await tester.tap(find.text('继续'));
+    await tester.pump();
+    expect(continued, isTrue);
+  });
+
+  testWidgets('几乎没出声时提示再试，但不拦住继续', (tester) async {
+    tester.view.physicalSize = const Size(1200, 2200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final voice = MemoryVoice(script: [for (var t = 0; t <= 800; t += 100) LevelSample(t, -80)]);
+    await tester.pumpWidget(_box(ReadStep(word: 'habit', onDone: () {}), voice));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('开始录音'));
+    await tester.pump();
+    await tester.tap(find.text('停止录音'));
+    await tester.pumpAndSettle();
+    expect(find.text('可以再试一次'), findsOneWidget);
+    expect(find.text('继续'), findsOneWidget);
   });
 
   testWidgets('麦克风不可用时仍可继续', (tester) async {
