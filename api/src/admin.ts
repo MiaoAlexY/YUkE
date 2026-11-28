@@ -6,7 +6,7 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { config as defaultConfig } from './config.ts';
-import { exportContent, importContent, validateContent, type ContentFile } from './content.ts';
+import { exportContent, importContent, planImport, validateContent, type ContentFile } from './content.ts';
 import type { DB } from './db.ts';
 import { HttpError } from './errors.ts';
 import { contentToXlsx, xlsxToContent } from './excel.ts';
@@ -60,7 +60,8 @@ export function registerAdmin(app: FastifyInstance, db: DB, cfg: typeof defaultC
   app.get('/api/admin/textbooks', async (req) => {
     await requireAdmin(req);
     return db.prepare(
-      `SELECT t.code, t.name, t.content_version AS version, COUNT(DISTINCT u.id) AS units, COUNT(w.id) AS words
+      `SELECT t.code, t.name, t.content_version AS version, COUNT(DISTINCT u.id) AS units,
+              COUNT(DISTINCT CASE WHEN w.archived = 0 THEN w.id END) AS words
        FROM textbook t LEFT JOIN unit u ON u.textbook_id = t.id LEFT JOIN word w ON w.unit_id = u.id
        GROUP BY t.id ORDER BY t.id`,
     ).all();
@@ -74,9 +75,17 @@ export function registerAdmin(app: FastifyInstance, db: DB, cfg: typeof defaultC
     if (content && errors.length === 0) errors.push(...validateContent(content));
     if (!content || errors.length) return { ok: false, errors };
     const dryRun = (req.query as { dryRun?: string }).dryRun === '1';
+    const confirm = (req.query as { confirm?: string }).confirm === '1';
     const summary = countContent(content);
+    const plan = planImport(db, content);
+    if (!dryRun && plan.needsConfirm && !confirm) {
+      return { ok: true, imported: false, needsConfirm: true, message: plan.message, plan, textbook: content.textbook, summary, errors: [] };
+    }
     if (!dryRun) importContent(db, content);
-    return { ok: true, imported: !dryRun, textbook: content.textbook, summary, errors: [] };
+    return {
+      ok: true, imported: !dryRun, needsConfirm: plan.needsConfirm, message: plan.message, plan,
+      textbook: content.textbook, summary, errors: [],
+    };
   });
 
   app.get('/api/admin/template.xlsx', async (req, reply) => {
