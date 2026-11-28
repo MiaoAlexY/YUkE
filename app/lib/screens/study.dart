@@ -3,10 +3,11 @@ import 'package:material_ui/material_ui.dart';
 import '../models.dart';
 import '../widgets.dart';
 import 'exercises.dart';
+import 'follow.dart';
 import 'match.dart';
 
 /// 一组单词的学习流程：
-/// 逐词（学 → 选 → 拆 → 拼 → 写）→ 课外原句（AI 讲解 → 填空）→ 真题 → 打卡
+/// 逐词（学 → 读 → 选 → 拆 → 拼 → 写）→ 课外原句（AI 讲解 → 填空）→ 真题 → 打卡
 class StudyScreen extends StatefulWidget {
   const StudyScreen({super.key, required this.unitId, required this.index});
   final int unitId;
@@ -16,7 +17,7 @@ class StudyScreen extends StatefulWidget {
   State<StudyScreen> createState() => _StudyScreenState();
 }
 
-enum _Kind { learn, choose, split, spell, write, sentence, question }
+enum _Kind { learn, read, choose, split, spell, write, sentence, question }
 
 class _Step {
   const _Step(this.kind, {this.word, this.sentence, this.question});
@@ -27,6 +28,7 @@ class _Step {
 
   String get label => switch (kind) {
         _Kind.learn => '学',
+        _Kind.read => '读',
         _Kind.choose => '选',
         _Kind.split => '拆',
         _Kind.spell => '拼',
@@ -60,6 +62,7 @@ class _StudyScreenState extends State<StudyScreen> {
     _steps = [
       for (final w in g.words) ...[
         _Step(_Kind.learn, word: w),
+        _Step(_Kind.read, word: w),
         _Step(_Kind.choose, word: w),
         if (w.syllables.length > 1) _Step(_Kind.split, word: w), // 单音节词跳过「拆」
         _Step(_Kind.spell, word: w),
@@ -156,7 +159,12 @@ class _StudyScreenState extends State<StudyScreen> {
         future: _future,
         builder: (context, snap) {
           if (snap.hasError) {
-            return ErrorRetry(error: snap.error!, onRetry: () => setState(() => _future = _load()));
+            return ErrorRetry(error: snap.error!, onRetry: () {
+              final next = _load();
+              setState(() {
+                _future = next;
+              });
+            });
           }
           if (!snap.hasData) return const Center(child: CircularProgressIndicator());
           final g = snap.data!;
@@ -174,6 +182,7 @@ class _StudyScreenState extends State<StudyScreen> {
     final key = ValueKey(_pos);
     return switch (s.kind) {
       _Kind.learn => LearnStep(key: key, word: s.word!, onDone: _next),
+      _Kind.read => ReadStep(key: key, word: s.word!.headword, onDone: () => _next()),
       _Kind.choose => ChooseStep(key: key, word: s.word!, onDone: _next),
       _Kind.split => TileStep(key: key, word: s.word!, mode: TileMode.syllables, onDone: _next),
       _Kind.spell => TileStep(key: key, word: s.word!, mode: TileMode.letters, onDone: _next),

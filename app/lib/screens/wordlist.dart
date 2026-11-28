@@ -30,7 +30,12 @@ class _WordListScreenState extends State<WordListScreen> {
     _future ??= AppScope.of(context).api.lexicon(widget.unitId);
   }
 
-  void _reload() => setState(() => _future = AppScope.of(context).api.lexicon(widget.unitId));
+  void _reload() {
+    final next = AppScope.of(context).api.lexicon(widget.unitId);
+    setState(() {
+      _future = next;
+    });
+  }
 
   void _open(Widget page) => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
 

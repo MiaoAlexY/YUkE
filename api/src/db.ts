@@ -68,6 +68,8 @@ CREATE TABLE IF NOT EXISTS app_user (
   nickname TEXT NOT NULL,
   token TEXT NOT NULL UNIQUE,
   accent TEXT NOT NULL DEFAULT 'us' CHECK (accent IN ('us', 'uk')),
+  -- 学习计划难度档。各档词数和句数仍待产品确认，这里只记学生选了哪一档
+  plan_tier TEXT NOT NULL DEFAULT 'standard' CHECK (plan_tier IN ('easy', 'standard', 'advanced')),
   created_at TEXT NOT NULL
 );
 
@@ -127,6 +129,34 @@ CREATE TABLE IF NOT EXISTS wrong_question (
   PRIMARY KEY (user_id, question_id)
 );
 
+-- 课文听读。未获教材授权前只导入原创示例，不放课文原文
+CREATE TABLE IF NOT EXISTS passage (
+  id INTEGER PRIMARY KEY,
+  key TEXT NOT NULL UNIQUE,
+  unit_id INTEGER NOT NULL REFERENCES unit(id),
+  seq INTEGER NOT NULL,
+  title TEXT NOT NULL,
+  note TEXT
+);
+
+CREATE TABLE IF NOT EXISTS passage_line (
+  id INTEGER PRIMARY KEY,
+  passage_id INTEGER NOT NULL REFERENCES passage(id) ON DELETE CASCADE,
+  seq INTEGER NOT NULL,
+  en TEXT NOT NULL,
+  cn TEXT NOT NULL
+);
+
+-- 当天跟读过的句子。同一句同一天只记一次，供学习计划对照句数目标
+CREATE TABLE IF NOT EXISTS follow_log (
+  user_id INTEGER NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
+  line_key TEXT NOT NULL,
+  date TEXT NOT NULL,
+  unit_id INTEGER NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (user_id, line_key, date)
+);
+
 CREATE TABLE IF NOT EXISTS checkin (
   user_id INTEGER NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
   date TEXT NOT NULL,
@@ -162,10 +192,18 @@ CREATE TABLE IF NOT EXISTS module_progress (
 
 export type DB = DatabaseSync;
 
+function migrate(db: DB) {
+  const cols = db.prepare('PRAGMA table_info(app_user)').all() as { name: string }[];
+  if (!cols.some((c) => c.name === 'plan_tier')) {
+    db.exec("ALTER TABLE app_user ADD COLUMN plan_tier TEXT NOT NULL DEFAULT 'standard'");
+  }
+}
+
 export function openDb(path: string): DB {
   if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
   const db = new DatabaseSync(path);
   db.exec(SCHEMA);
+  migrate(db);
   return db;
 }
 

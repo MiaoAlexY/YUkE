@@ -65,6 +65,19 @@
         { "key": "s1-habit", "headword": "habit", "phonetic": "/ˈhæbɪt/", "pos": "n.", "meaning": "习惯", "syllables": "hab-it", "exampleEn": "Reading is a good habit.", "exampleCn": "阅读是个好习惯。",
           "sentences": [{ "key": "s1-habit-s1", "text": "Getting up early is a healthy [[habit]].", "translation": "早起是个健康的习惯。", "explanation": "habit 是「习惯」，常用搭配 develop a good habit（养成好习惯）、break a bad habit（改掉坏习惯）。写作文时很好用。", "explanationStatus": "approved" }],
           "questions": [{ "key": "s1-habit-q1", "type": "choice", "stem": "We should develop good eating ______.", "options": ["habits", "hobbies", "houses", "holidays"], "answer": "habits", "analysis": "develop habits 表示「养成习惯」。" }] }
+      ],
+      "passages": [
+        {
+          "key": "sample-u1-demo",
+          "title": "示例短文：怎么记住一个词",
+          "note": "原创示例，非教材原文。正式课文须等出版社授权后再导入。",
+          "lines": [
+            { "en": "A new word becomes familiar after you hear it and say it.", "cn": "一个生词要先听、再说，才会变熟。" },
+            { "en": "Cover the Chinese and try to say the sentence yourself.", "cn": "盖住中文，试着自己把句子说出来。" },
+            { "en": "Then uncover it and check what you missed.", "cn": "再揭开，看看自己漏了什么。" },
+            { "en": "Short practice every day is better than one long session.", "cn": "每天短练，比一次学很久更有用。" }
+          ]
+        }
       ]
     }
   ]

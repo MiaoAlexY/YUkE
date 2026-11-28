@@ -30,7 +30,12 @@ class _WrongBookScreenState extends State<WrongBookScreen> {
         future: _future,
         builder: (context, snap) {
           if (snap.hasError) {
-            return ErrorRetry(error: snap.error!, onRetry: () => setState(() => _future = AppScope.of(context).api.wrongQuestions()));
+            return ErrorRetry(error: snap.error!, onRetry: () {
+              final next = AppScope.of(context).api.wrongQuestions();
+              setState(() {
+                _future = next;
+              });
+            });
           }
           if (!snap.hasData) return const Center(child: CircularProgressIndicator());
           final qs = snap.data!;

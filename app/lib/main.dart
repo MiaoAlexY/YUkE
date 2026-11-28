@@ -1,19 +1,22 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'api.dart';
+import 'device_voice.dart';
 import 'screens/home.dart';
 import 'screens/login.dart';
 import 'speech.dart';
+import 'voice.dart';
 import 'widgets.dart';
 
 void main() {
-  runApp(KeyuApp(api: Api(), speech: Speech()));
+  runApp(KeyuApp(api: Api(), speech: Speech(), voice: DeviceVoice()));
 }
 
 class KeyuApp extends StatefulWidget {
-  const KeyuApp({super.key, required this.api, required this.speech});
+  const KeyuApp({super.key, required this.api, required this.speech, required this.voice});
   final Api api;
   final Speech speech;
+  final Voice voice;
 
   @override
   State<KeyuApp> createState() => _KeyuAppState();
@@ -28,6 +31,7 @@ class _KeyuAppState extends State<KeyuApp> {
     return AppScope(
       api: widget.api,
       speech: widget.speech,
+      voice: widget.voice,
       child: MaterialApp(
         title: '课屿',
         debugShowCheckedModeBanner: false,

@@ -12,6 +12,7 @@ import 'package:keyu_app/screens/match.dart';
 import 'package:keyu_app/screens/practice.dart';
 import 'package:keyu_app/screens/wordlist.dart';
 import 'package:keyu_app/speech.dart';
+import 'package:keyu_app/voice.dart';
 import 'package:keyu_app/widgets.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -81,6 +82,7 @@ http.Client _backend() => MockClient((req) async {
 Widget _app(Widget home) => AppScope(
       api: Api(client: _backend(), baseUrl: 'http://x'),
       speech: Speech(),
+      voice: MemoryVoice(),
       child: MaterialApp(home: home),
     );
 

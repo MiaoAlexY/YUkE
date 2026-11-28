@@ -7,7 +7,7 @@ import { PRACTICE_LABEL } from './domain.ts';
 export const IDLE_MS = 5 * 60 * 1000;
 
 export const KIND_LABEL: Record<string, string> = {
-  learn: '学', choose: '选', split: '拆', spell: '拼', write: '写', sentence: '课外原句', question: '真题',
+  learn: '学', read: '读', choose: '选', split: '拆', spell: '拼', write: '写', sentence: '课外原句', question: '真题',
 };
 
 function median(xs: number[]): number | null {

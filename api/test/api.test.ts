@@ -3,18 +3,18 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { buildApp } from '../src/app.ts';
 import { importContent, validateContent, type ContentFile } from '../src/content.ts';
-import { config } from '../src/config.ts';
+import { config, parsePlanTier } from '../src/config.ts';
 import { openDb } from '../src/db.ts';
 import { buildReport } from '../src/report.ts';
 
 process.env.NODE_ENV = 'test';
 const sample = JSON.parse(readFileSync(new URL('../../data/content/sample.json', import.meta.url), 'utf8')) as ContentFile;
 
-function setup(start = '2026-11-19T02:00:00Z') {
+function setup(start = '2026-11-19T02:00:00Z', groupSize = config.groupSize) {
   const db = openDb(':memory:');
   importContent(db, sample);
   let clock = new Date(start);
-  const app = buildApp(db, { ...config, webDir: '/nonexistent' }, () => clock);
+  const app = buildApp(db, { ...config, webDir: '/nonexistent', groupSize }, () => clock);
   return { app, db, setClock: (iso: string) => { clock = new Date(iso); } };
 }
 
@@ -255,4 +255,109 @@ test('词表、专项练习与消消乐', async () => {
   await app.inject({ method: 'DELETE', url: '/api/me', headers: auth });
   assert.equal((db.prepare('SELECT COUNT(*) AS n FROM practice_session').get() as { n: number }).n, 0);
   assert.equal((db.prepare('SELECT COUNT(*) AS n FROM module_progress').get() as { n: number }).n, 0);
+});
+
+test('学习计划档位可配，课文跟读只记原创示例句', async () => {
+  assert.deepEqual(parsePlanTier('easy', '轻松', undefined, 7, 2), { id: 'easy', label: '轻松', words: 7, lines: 2 });
+  assert.throws(() => parsePlanTier('easy', '轻松', 'nope', 7, 2));
+
+  const { app, db } = setup();
+  const auth = await login(app);
+  const unitId = (await app.inject({ method: 'GET', url: '/api/textbooks', headers: auth })).json()[0].units[0].id;
+
+  let plan = (await app.inject({ method: 'GET', url: '/api/plan', headers: auth })).json();
+  assert.equal(plan.tier, 'standard');
+  assert.equal(plan.provisional, true);
+  assert.equal(plan.today.wordsTarget, 14);
+  assert.equal(plan.today.linesTarget, 4);
+  assert.equal(plan.today.wordsLearned, 0);
+
+  const easy = await app.inject({ method: 'PATCH', url: '/api/plan', headers: auth, payload: { tier: 'easy' } });
+  assert.equal(easy.json().today.wordsTarget, 7);
+  assert.equal(easy.json().today.linesTarget, 2);
+  assert.equal((await app.inject({ method: 'PATCH', url: '/api/plan', headers: auth, payload: { tier: 'hard' } })).statusCode, 400);
+
+  const passages = (await app.inject({ method: 'GET', url: `/api/units/${unitId}/passages`, headers: auth })).json();
+  assert.match(passages.notice, /原创示例/);
+  assert.equal(passages.passages.length, 1);
+  assert.match(passages.passages[0].note, /非教材原文/);
+  assert.equal(passages.passages[0].lines.length, 4);
+  assert.equal(passages.passages[0].lines[0].seq, 1);
+
+  const follow = (seq: number) => app.inject({
+    method: 'POST', url: `/api/units/${unitId}/follow`, headers: auth,
+    payload: { key: 'sample-u1-demo', seq },
+  });
+  assert.equal((await follow(1)).statusCode, 200);
+  assert.equal((await follow(1)).statusCode, 200);
+  assert.equal((await follow(9)).statusCode, 404);
+  plan = (await app.inject({ method: 'GET', url: '/api/plan', headers: auth })).json();
+  assert.equal(plan.today.linesFollowed, 1);
+  assert.equal(plan.tier, 'easy');
+
+  await app.inject({ method: 'POST', url: `/api/units/${unitId}/groups/0/complete`, headers: auth });
+  plan = (await app.inject({ method: 'GET', url: '/api/plan', headers: auth })).json();
+  assert.equal(plan.today.wordsLearned, 14);
+
+  const wordId = (db.prepare("SELECT id FROM word WHERE key = 's1-curious'").get() as { id: number }).id;
+  assert.equal((await app.inject({
+    method: 'POST', url: '/api/events', headers: auth,
+    payload: { unitId, groupIndex: 0, step: 1, kind: 'read', wordId, durationMs: 1000 },
+  })).statusCode, 200);
+
+  await app.inject({ method: 'DELETE', url: '/api/me', headers: auth });
+  assert.equal((db.prepare('SELECT COUNT(*) AS n FROM follow_log').get() as { n: number }).n, 0);
+});
+
+test('未解锁分组的真题不能作答，也不泄答案', async () => {
+  const { app, db } = setup();
+  const auth = await login(app);
+  const q = db.prepare(
+    `SELECT q.id, q.answer, q.analysis FROM question q JOIN word w ON w.id = q.word_id WHERE w.key = 's1-increase'`,
+  ).get() as { id: number; answer: string; analysis: string };
+  const res = await app.inject({
+    method: 'POST', url: `/api/questions/${q.id}/answer`, headers: auth, payload: { answer: 'include' },
+  });
+  assert.equal(res.statusCode, 403);
+  assert.equal(res.json().answer, undefined);
+  assert.equal(res.json().analysis, undefined);
+  assert.equal(res.body.includes(q.answer), false);
+  assert.equal(res.body.includes('增加'), false);
+  const wb = (await app.inject({ method: 'GET', url: '/api/wrong-questions', headers: auth })).json();
+  assert.equal(wb.questions.length, 0);
+});
+
+test('复习和小组练习的干扰项不含未解锁组', async () => {
+  const { app, db, setClock } = setup('2026-11-19T02:00:00Z', 7);
+  const auth = await login(app);
+  const unitId = (await app.inject({ method: 'GET', url: '/api/textbooks', headers: auth })).json()[0].units[0].id;
+  // 20 词、每组 7：7+7+6。学完第 0 组后第 2 组（序号 15 起）仍锁着
+  await app.inject({ method: 'POST', url: `/api/units/${unitId}/groups/0/complete`, headers: auth });
+  const locked = db.prepare('SELECT headword, meaning FROM word ORDER BY seq LIMIT 6 OFFSET 14').all() as
+    { headword: string; meaning: string }[];
+  assert.equal(locked.length, 6);
+
+  setClock('2026-11-20T02:00:00Z');
+  const review = (await app.inject({ method: 'GET', url: '/api/review/today', headers: auth })).json();
+  assert.equal(review.words.length, 7);
+  for (const w of review.words as { choices: string[]; headwordChoices: string[] }[]) {
+    for (const row of locked) {
+      assert.equal(w.choices.includes(row.meaning), false, row.meaning);
+      assert.equal(w.headwordChoices.includes(row.headword), false, row.headword);
+    }
+  }
+
+  const tiny = setup('2026-11-19T02:00:00Z', 3);
+  const auth2 = await login(tiny.app);
+  const unit2 = (await tiny.app.inject({ method: 'GET', url: '/api/textbooks', headers: auth2 })).json()[0].units[0].id;
+  const later = tiny.db.prepare('SELECT headword, meaning FROM word ORDER BY seq LIMIT 17 OFFSET 3').all() as
+    { headword: string; meaning: string }[];
+  const g0 = (await tiny.app.inject({ method: 'GET', url: `/api/units/${unit2}/groups/0`, headers: auth2 })).json();
+  assert.equal(g0.words.length, 3);
+  for (const w of g0.words as { choices: string[]; headwordChoices: string[] }[]) {
+    for (const row of later) {
+      assert.equal(w.choices.includes(row.meaning), false, row.meaning);
+      assert.equal(w.headwordChoices.includes(row.headword), false, row.headword);
+    }
+  }
 });
