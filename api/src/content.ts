@@ -93,6 +93,10 @@ export function validateContent(c: ContentFile): string[] {
       const pw = `${uw} 课文 ${p.title || p.key || ''}`.trim();
       seen(p.key, pw);
       if (!p.title) errors.push(`${pw}：缺少标题`);
+      // 未授权前的导入检查，避免课文原文直接入库。不是最终的内容政策。
+      if (!p.note || !/原创|非教材原文/.test(p.note)) {
+        errors.push(`${pw}：说明须包含「原创」或「非教材原文」`);
+      }
       if (!p.lines?.length) errors.push(`${pw}：至少要有一句`);
       for (const [i, line] of (p.lines ?? []).entries()) {
         if (!line?.en?.trim() || !line?.cn?.trim()) errors.push(`${pw} 第 ${i + 1} 句：英文和中文都要填`);
@@ -176,6 +180,10 @@ export function importContent(db: DB, c: ContentFile): ImportStats {
           stats.questions++;
         }
       });
+      const keep = new Set((u.passages ?? []).map((p) => p.key));
+      const stale = db.prepare('SELECT id, key FROM passage WHERE unit_id = ?').all(unit.id) as { id: number; key: string }[];
+      const delPassage = db.prepare('DELETE FROM passage WHERE id = ?');
+      for (const row of stale) if (!keep.has(row.key)) delPassage.run(row.id);
       (u.passages ?? []).forEach((p, i) => {
         const passage = upPassage.get(p.key, unit.id, i + 1, p.title, p.note ?? null) as { id: number };
         clearLines.run(passage.id);

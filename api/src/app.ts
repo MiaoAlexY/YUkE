@@ -474,6 +474,11 @@ export function buildApp(db: DB, cfg: Config = defaultConfig, now: () => Date = 
     const sizes = groupSizes(words.length, cfg.groupSize, cfg.groupMode);
     if (index >= sizes.length) throw new HttpError(404, '分组不存在');
     if (!isUnlocked(completedGroups(user.id, unit.id), index)) throw new HttpError(403, '请先完成上一组');
+    const started = db.prepare(
+      `SELECT 1 FROM study_event WHERE user_id = ? AND unit_id = ? AND group_index = ?
+       UNION SELECT 1 FROM group_session WHERE user_id = ? AND unit_id = ? AND group_index = ? LIMIT 1`,
+    ).get(user.id, unit.id, index, user.id, unit.id, index);
+    if (!started) throw new HttpError(403, '请先学习这一组');
     const [s, e] = groupRange(sizes, index);
     const t = today();
     const ts = now().toISOString();

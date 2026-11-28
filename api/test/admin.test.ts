@@ -162,3 +162,42 @@ test('埋点上报与试用统计', async () => {
   await app.inject({ method: 'DELETE', url: '/api/me', headers: auth });
   assert.equal((db.prepare('SELECT COUNT(*) AS n FROM study_event').get() as { n: number }).n, 0);
 });
+
+test('试用 CSV 不把等号开头的昵称当成公式', async () => {
+  const { app, db } = setup();
+  importContent(db, sample);
+  const nick = "=cmd|'/c calc'!A0";
+  const reg = (await app.inject({ method: 'POST', url: '/api/users', payload: { nickname: nick } })).json();
+  const auth = { authorization: `Bearer ${reg.token}` };
+  const wordId = (db.prepare("SELECT id FROM word WHERE key = 's1-curious'").get() as { id: number }).id;
+  assert.equal((await app.inject({
+    method: 'POST', url: '/api/events', headers: auth,
+    payload: { unitId: 1, groupIndex: 0, step: 0, kind: 'learn', wordId, durationMs: 10 },
+  })).statusCode, 200);
+  const csv = await app.inject({ method: 'GET', url: '/api/admin/events.csv', headers: ADMIN });
+  assert.equal(csv.body.includes(`,${nick},`), false);
+  assert.ok(csv.body.includes(`'${nick}`));
+});
+
+test('课文编号留空续上一篇，跨单元重复编号报错', async () => {
+  const buf = await contentToXlsx(sample);
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(buf as unknown as ArrayBuffer);
+  const ws = wb.getWorksheet('课文')!;
+  for (let row = 2; row <= 5; row++) ws.getRow(row).getCell(2).value = null;
+  const parsed = await xlsxToContent(Buffer.from(await wb.xlsx.writeBuffer()));
+  assert.deepEqual(parsed.errors, []);
+  assert.equal(parsed.content!.units[0].passages!.length, 1);
+  assert.equal(parsed.content!.units[0].passages![0].lines.length, 4);
+
+  const two: ContentFile = {
+    textbook: { code: 't', name: 't' },
+    units: [1, 2].map((seq) => ({
+      seq, title: `U${seq}`,
+      words: [{ key: `w${seq}`, headword: 'cat', meaning: '猫' }],
+      passages: [{ key: 'same', title: '短文', note: '原创示例，非教材原文', lines: [{ en: 'A cat.', cn: '一只猫。' }] }],
+    })),
+  };
+  const dup = await xlsxToContent(await contentToXlsx(two));
+  assert.ok(dup.errors.some((e) => e.includes('已用于单元')), dup.errors.join('\n'));
+});

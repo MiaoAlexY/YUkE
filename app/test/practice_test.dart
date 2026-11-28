@@ -17,6 +17,7 @@ import 'package:keyu_app/widgets.dart';
 import 'package:material_ui/material_ui.dart';
 
 Map<String, dynamic>? practiceBody;
+var failPractice = false;
 
 Map<String, Object?> _word(int id, String head, String meaning, List<String> choices, List<String> heads) => {
       'id': id,
@@ -68,6 +69,7 @@ http.Client _backend() => MockClient((req) async {
         case 'GET /api/units/1/groups/0':
           body = _group;
         case 'POST /api/units/1/practice':
+          if (failPractice) return http.Response(jsonEncode({'error': '保存失败'}), 500);
           practiceBody = (jsonDecode(req.body) as Map).cast<String, dynamic>();
           body = {'ok': true, 'matchCompleted': practiceBody!['mode'] == 'match'};
         case 'POST /api/words/1/mistake':
@@ -96,7 +98,10 @@ Word _w(int id, String head, String meaning) => Word(
     );
 
 void main() {
-  setUp(() => practiceBody = null);
+  setUp(() {
+    practiceBody = null;
+    failPractice = false;
+  });
 
   test('消消乐分局与连连看时限和后端口径一致', () {
     expect(matchBoards(0), isEmpty);
@@ -271,5 +276,39 @@ void main() {
     expect(practiceBody?['total'], 2);
     expect(practiceBody?['groupIndex'], 0);
     expect(practiceBody?['wrong'], 1);
+  });
+
+  testWidgets('专项练习提交失败不算完成', (tester) async {
+    tester.view.physicalSize = const Size(1200, 2000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    failPractice = true;
+    await tester.pumpWidget(_app(DrillScreen(unitId: 1, groupIndex: 0, words: [_w(1, 'habit', '习惯')], mode: 'en2cn')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('习惯'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('继续'));
+    await tester.pumpAndSettle();
+    expect(find.text('结果没有保存'), findsOneWidget);
+    expect(find.text('看英选义结束'), findsNothing);
+  });
+
+  testWidgets('消消乐提交失败不算完成', (tester) async {
+    tester.view.physicalSize = const Size(1200, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    failPractice = true;
+    await tester.pumpWidget(_app(MatchScreen(unitId: 1, index: 0)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('habit'));
+    await tester.pump();
+    await tester.tap(find.text('习惯'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('apple'));
+    await tester.pump();
+    await tester.tap(find.text('苹果'));
+    await tester.pumpAndSettle();
+    expect(find.text('结果没有保存'), findsOneWidget);
+    expect(find.text('本组消消乐完成'), findsNothing);
   });
 }

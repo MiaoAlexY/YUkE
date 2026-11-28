@@ -123,7 +123,9 @@ export function eventsCsv(db: DB): string {
      LEFT JOIN word w ON w.id = e.word_id ORDER BY e.id`,
   ).all() as Record<string, string | number | null>[];
   const esc = (v: string | number | null) => {
-    const s = v == null ? '' : String(v);
+    let s = v == null ? '' : String(v);
+    // 以 = + - @ 开头的单元格会被 Excel 当成公式
+    if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
     return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
   const header = '时间,昵称,单元,组,步骤序号,步骤,单词,是否答对,用时(毫秒)';

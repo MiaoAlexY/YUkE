@@ -39,6 +39,7 @@ class _MatchScreenState extends State<MatchScreen> {
   int _wrong = 0;
   bool _finishing = false;
   bool _done = false;
+  bool _saveFailed = false;
   final _watch = Stopwatch();
   final _confetti = GlobalKey<ConfettiState>();
 
@@ -116,16 +117,19 @@ class _MatchScreenState extends State<MatchScreen> {
 
   Future<void> _finish() async {
     if (_finishing || _done) return;
-    setState(() => _finishing = true);
+    setState(() { _finishing = true; _saveFailed = false; });
     try {
       await AppScope.of(context).api.submitPractice(
             unitId: widget.unitId, groupIndex: widget.index, mode: 'match', correct: _words.length,
             total: _words.length, wrong: _wrong, durationMs: _watch.elapsedMilliseconds, cleared: true,
           );
+      if (!mounted) return;
+      setState(() { _finishing = false; _done = true; });
     } catch (e) {
-      if (mounted) showError(context, e);
+      if (!mounted) return;
+      showError(context, e);
+      setState(() { _finishing = false; _saveFailed = true; });
     }
-    if (mounted) setState(() { _finishing = false; _done = true; });
   }
 
   @override
@@ -145,6 +149,18 @@ class _MatchScreenState extends State<MatchScreen> {
           }
           if (!snap.hasData) return const Center(child: CircularProgressIndicator());
           if (_words.isEmpty) return const Center(child: Text('本组没有单词'));
+          if (_saveFailed && !_done) {
+            return PageBody(
+              maxWidth: 480,
+              child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                const Text('结果没有保存', style: TextStyle(fontSize: 22), textAlign: TextAlign.center),
+                const SizedBox(height: 12),
+                const Text('网络没有连上，这一次还不算完成。', textAlign: TextAlign.center),
+                const SizedBox(height: 24),
+                FilledButton(onPressed: _finishing ? null : _finish, child: const Text('重新提交')),
+              ]),
+            );
+          }
           return Confetti(key: _confetti, child: _done ? _summary() : _boardView());
         },
       ),

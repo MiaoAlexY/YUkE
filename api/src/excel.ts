@@ -231,9 +231,10 @@ export async function xlsxToContent(buf: Buffer): Promise<XlsxParseResult> {
 
   if (units.size === 0 && !errors.some((e) => e.includes('「单词」'))) errors.push('「单词」表没有内容');
 
-  // 课文：一句一行。没有这张表时跳过（旧模板仍可导入）
+  // 课文：一句一行。编号留空时续上一行（同一单元、标题相同或本行标题为空）。没有这张表时跳过。
   const passageDraft = new Map<number, PassageInput[]>();
-  const passageByKey = new Map<string, PassageInput>();
+  const passageByKey = new Map<string, { unit: number; passage: PassageInput }>();
+  const lastInUnit = new Map<number, PassageInput>();
   for (const r of readSheet(wb, SHEETS.passages, errors, false)) {
     const where = `「课文」第 ${r.line} 行`;
     const seq = Number(r.get('单元序号'));
@@ -242,17 +243,36 @@ export async function xlsxToContent(buf: Buffer): Promise<XlsxParseResult> {
       continue;
     }
     const title = r.get('课文标题');
-    const key = r.get('课文编号') || `${code}-u${seq}-p${(passageDraft.get(seq)?.length ?? 0) + 1}`;
-    let passage = passageByKey.get(key);
+    const note = r.get('说明') || undefined;
+    const explicit = r.get('课文编号');
+    let passage: PassageInput | undefined;
+    if (explicit) {
+      const hit = passageByKey.get(explicit);
+      if (hit && hit.unit !== seq) {
+        errors.push(`${where}：课文编号 ${explicit} 已用于单元 ${hit.unit}`);
+        continue;
+      }
+      passage = hit?.passage;
+    } else {
+      const prev = lastInUnit.get(seq);
+      if (prev && (!title || title === prev.title)) passage = prev;
+    }
     if (!passage) {
-      passage = { key, title, note: r.get('说明') || undefined, lines: [] };
-      passageByKey.set(key, passage);
+      const key = explicit || `${code}-u${seq}-p${(passageDraft.get(seq)?.length ?? 0) + 1}`;
+      passage = { key, title, note, lines: [] };
+      passageByKey.set(key, { unit: seq, passage });
       const list = passageDraft.get(seq) ?? [];
       list.push(passage);
       passageDraft.set(seq, list);
-    } else if (title && title !== passage.title) {
-      errors.push(`${where}：课文 ${key} 的标题与前面不一致`);
+    } else {
+      if (title && passage.title && title !== passage.title) {
+        errors.push(`${where}：课文 ${passage.key} 的标题与前面不一致`);
+      } else if (title && !passage.title) {
+        passage.title = title;
+      }
+      if (note && !passage.note) passage.note = note;
     }
+    lastInUnit.set(seq, passage);
     const en = r.get('英文');
     const cn = r.get('中文');
     if (!passage.title) errors.push(`${where}：缺少课文标题`);

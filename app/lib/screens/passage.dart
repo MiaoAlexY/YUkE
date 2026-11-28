@@ -4,6 +4,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../models.dart';
+import '../speech.dart';
 import '../widgets.dart';
 import 'follow.dart';
 
@@ -20,7 +21,8 @@ class PassageScreen extends StatefulWidget {
 
 class _PassageScreenState extends State<PassageScreen> {
   Future<PassageSet>? _future;
-  final int _passage = 0;
+  Speech? _speech;
+  int _passage = 0;
   int _line = 0;
   _Cover _cover = _Cover.none;
   bool _peek = false;
@@ -31,7 +33,15 @@ class _PassageScreenState extends State<PassageScreen> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _speech = AppScope.of(context).speech;
     _future ??= AppScope.of(context).api.passages(widget.unitId);
+  }
+
+  @override
+  void dispose() {
+    _playGen++;
+    _speech?.stop();
+    super.dispose();
   }
 
   void _reload() {
@@ -53,7 +63,11 @@ class _PassageScreenState extends State<PassageScreen> {
     if (mounted && gen == _playGen) setState(() => _auto = false);
   }
 
-  void _stopAuto() => setState(() { _playGen++; _auto = false; });
+  void _stopAuto() {
+    _playGen++;
+    _speech?.stop();
+    if (mounted) setState(() => _auto = false);
+  }
 
   Future<void> _finishLine(Passage passage, PassageLine line, int total) async {
     try {
@@ -96,6 +110,20 @@ class _PassageScreenState extends State<PassageScreen> {
     return PageBody(
       child: ListView(children: [
         Text(set.notice, style: text.bodyMedium),
+        if (set.passages.length > 1) ...[
+          const SizedBox(height: 8),
+          Wrap(spacing: 8, children: [
+            for (var i = 0; i < set.passages.length; i++)
+              ChoiceChip(
+                label: Text(set.passages[i].title),
+                selected: _passage == i,
+                onSelected: (_) {
+                  _stopAuto();
+                  setState(() { _passage = i; _line = 0; _peek = false; _done = false; });
+                },
+              ),
+          ]),
+        ],
         if (p.note != null) ...[const SizedBox(height: 8), Text(p.note!, style: text.titleSmall)],
         const SizedBox(height: 12),
         Text(p.title, style: text.titleLarge),

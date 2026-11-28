@@ -78,6 +78,14 @@ http.Client _backend() => MockClient((req) async {
                   {'seq': 2, 'en': 'Short practice helps.', 'cn': '短练有用。'},
                 ],
               },
+              {
+                'key': 'sample-u1-b',
+                'title': '第二篇',
+                'note': '原创示例',
+                'lines': [
+                  {'seq': 1, 'en': 'Second passage line.', 'cn': '第二篇。'},
+                ],
+              },
             ],
           };
         case 'POST /api/units/1/follow':
@@ -309,6 +317,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('都跟过了'), findsOneWidget);
     expect(_followed, [1, 2]);
+    await tester.ensureVisible(find.text('第二篇'));
+    await tester.tap(find.text('第二篇'));
+    await tester.pumpAndSettle();
+    expect(find.text('Second passage line.'), findsOneWidget);
   });
 
   testWidgets('首页可以切换暂定的难度档', (tester) async {
