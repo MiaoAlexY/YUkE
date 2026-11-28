@@ -36,7 +36,8 @@ CREATE TABLE IF NOT EXISTS word (
   syllables TEXT,                       -- 教研录入，例：com-pu-ter
   example_en TEXT,
   example_cn TEXT,
-  image_url TEXT
+  image_url TEXT,
+  archived INTEGER NOT NULL DEFAULT 0    -- 0 在用，1 下架。重新导入不物理删除
 );
 CREATE INDEX IF NOT EXISTS idx_word_unit ON word(unit_id, seq);
 
@@ -48,7 +49,8 @@ CREATE TABLE IF NOT EXISTS sentence (
   translation TEXT,
   explanation TEXT,                     -- AI 讲解，离线预生成
   explanation_status TEXT NOT NULL DEFAULT 'none'
-    CHECK (explanation_status IN ('none', 'draft', 'approved'))
+    CHECK (explanation_status IN ('none', 'draft', 'approved')),
+  archived INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS question (
@@ -59,7 +61,8 @@ CREATE TABLE IF NOT EXISTS question (
   stem TEXT NOT NULL,
   options TEXT,                         -- JSON 数组，选择题用
   answer TEXT NOT NULL,
-  analysis TEXT
+  analysis TEXT,
+  archived INTEGER NOT NULL DEFAULT 0
 );
 
 -- 用户与学习进度。MVP 只采集昵称，坚持最小必要。
@@ -136,7 +139,8 @@ CREATE TABLE IF NOT EXISTS passage (
   unit_id INTEGER NOT NULL REFERENCES unit(id),
   seq INTEGER NOT NULL,
   title TEXT NOT NULL,
-  note TEXT
+  note TEXT,
+  archived INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS passage_line (
@@ -192,11 +196,26 @@ CREATE TABLE IF NOT EXISTS module_progress (
 
 export type DB = DatabaseSync;
 
+const ARCHIVED_TABLES = ['word', 'sentence', 'question', 'passage'] as const;
+
+/** 旧库补 archived。已有行默认 0（仍在用）。表不存在时跳过，方便单测造一张旧表。 */
+export function ensureArchivedColumns(db: DB) {
+  for (const table of ARCHIVED_TABLES) {
+    const exists = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table);
+    if (!exists) continue;
+    const cols = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+    if (!cols.some((c) => c.name === 'archived')) {
+      db.exec(`ALTER TABLE ${table} ADD COLUMN archived INTEGER NOT NULL DEFAULT 0`);
+    }
+  }
+}
+
 function migrate(db: DB) {
   const cols = db.prepare('PRAGMA table_info(app_user)').all() as { name: string }[];
-  if (!cols.some((c) => c.name === 'plan_tier')) {
+  if (cols.length && !cols.some((c) => c.name === 'plan_tier')) {
     db.exec("ALTER TABLE app_user ADD COLUMN plan_tier TEXT NOT NULL DEFAULT 'standard'");
   }
+  ensureArchivedColumns(db);
 }
 
 export function openDb(path: string): DB {

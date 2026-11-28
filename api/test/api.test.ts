@@ -1,8 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
+import { ensureArchivedColumns } from '../src/db.ts';
 import { buildApp } from '../src/app.ts';
-import { importContent, validateContent, type ContentFile } from '../src/content.ts';
+import { exportContent, importContent, planImport, validateContent, type ContentFile } from '../src/content.ts';
 import { config, parsePlanTier } from '../src/config.ts';
 import { openDb } from '../src/db.ts';
 import { buildReport } from '../src/report.ts';
@@ -331,19 +333,121 @@ test('没学过不能直接完成一组', async () => {
   assert.equal(groups.groups[1].unlocked, false);
 });
 
-test('重新导入去掉课文后，旧课文删除；说明须标明原创', async () => {
+test('重新导入去掉课文后只下架，说明仍须标明原创', async () => {
   const db = openDb(':memory:');
   importContent(db, sample);
   assert.equal((db.prepare('SELECT COUNT(*) AS n FROM passage').get() as { n: number }).n, 1);
+  const linesBefore = (db.prepare('SELECT COUNT(*) AS n FROM passage_line').get() as { n: number }).n;
   const stripped: ContentFile = { ...sample, units: sample.units.map((u) => ({ ...u, passages: undefined })) };
+  const plan = planImport(db, stripped);
+  assert.match(plan.message, /下架 1 篇旧课文、新增 0 篇新课文/);
+  assert.equal(plan.needsConfirm, true);
   importContent(db, stripped);
-  assert.equal((db.prepare('SELECT COUNT(*) AS n FROM passage').get() as { n: number }).n, 0);
+  assert.equal((db.prepare('SELECT COUNT(*) AS n FROM passage').get() as { n: number }).n, 1);
+  assert.equal((db.prepare('SELECT archived FROM passage').get() as { archived: number }).archived, 1);
+  assert.equal((db.prepare('SELECT COUNT(*) AS n FROM passage_line').get() as { n: number }).n, linesBefore);
   const bare: ContentFile = {
     textbook: { code: 't', name: 't' },
     units: [{ seq: 1, title: 'U', words: [{ key: 'a', headword: 'cat', meaning: '猫' }],
       passages: [{ key: 'p', title: '课文', lines: [{ en: 'A cat.', cn: '一只猫。' }] }] }],
   };
   assert.ok(validateContent(bare).some((e) => e.includes('原创')));
+});
+
+test('旧库补 archived 列，已有行仍算在用', () => {
+  const db = new DatabaseSync(':memory:');
+  db.exec(`
+    CREATE TABLE word (id INTEGER PRIMARY KEY, key TEXT, headword TEXT, meaning TEXT);
+    CREATE TABLE sentence (id INTEGER PRIMARY KEY, key TEXT, word_id INTEGER, text TEXT);
+    CREATE TABLE question (id INTEGER PRIMARY KEY, key TEXT, word_id INTEGER, type TEXT, stem TEXT, answer TEXT);
+    CREATE TABLE passage (id INTEGER PRIMARY KEY, key TEXT, unit_id INTEGER, seq INTEGER, title TEXT);
+  `);
+  db.prepare('INSERT INTO word (key, headword, meaning) VALUES (?, ?, ?)').run('old', 'cat', '猫');
+  ensureArchivedColumns(db);
+  assert.equal((db.prepare("SELECT archived FROM word WHERE key = 'old'").get() as { archived: number }).archived, 0);
+  ensureArchivedColumns(db);
+  for (const table of ['word', 'sentence', 'question', 'passage']) {
+    const cols = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+    assert.ok(cols.some((c) => c.name === 'archived'), table);
+  }
+});
+
+test('按 key 下架不删除，学生端隐藏，试用记录仍能对上', async () => {
+  const db = openDb(':memory:');
+  importContent(db, sample);
+  const app = buildApp(db, { ...config, webDir: '/nonexistent', adminPassword: 'secret-pw' }, () => new Date('2026-11-19T02:00:00Z'));
+  const auth = await login(app);
+  const unitId = (await app.inject({ method: 'GET', url: '/api/textbooks', headers: auth })).json()[0].units[0].id;
+  const same = planImport(db, sample);
+  assert.equal(same.needsConfirm, false);
+  assert.match(same.message, /下架 0 个旧词、新增 0 个新词/);
+
+  const word = db.prepare("SELECT id FROM word WHERE key = 's1-curious'").get() as { id: number };
+  const question = db.prepare("SELECT id, analysis FROM question WHERE word_id = ?").get(word.id) as { id: number; analysis: string };
+  assert.equal((await app.inject({
+    method: 'POST', url: '/api/events', headers: auth,
+    payload: { unitId, groupIndex: 0, step: 0, kind: 'learn', wordId: word.id, correct: false, durationMs: 10 },
+  })).statusCode, 200);
+  const userId = (db.prepare('SELECT id FROM app_user').get() as { id: number }).id;
+  db.prepare('INSERT INTO user_word (user_id, word_id, learned_at, stage, due_date, wrong_count) VALUES (?, ?, ?, 0, ?, 1)')
+    .run(userId, word.id, '2026-11-19T01:00:00.000Z', '2026-11-19');
+
+  const renamed = structuredClone(sample);
+  renamed.units[0].words[0] = { ...renamed.units[0].words[0], key: 's1-curious-2' };
+  const renamedPlan = planImport(db, renamed);
+  assert.deepEqual(renamedPlan.words, { retire: 1, add: 1, restore: 0 });
+  assert.match(renamedPlan.message, /下架 1 个旧词、新增 1 个新词/);
+  assert.match(renamedPlan.message, /请确认是否继续/);
+
+  const dropped = structuredClone(sample);
+  const removed = dropped.units[0].words.shift()!;
+  const dropPlan = planImport(db, dropped);
+  assert.equal(dropPlan.words.retire, 1);
+  assert.equal(dropPlan.words.add, 0);
+  assert.equal(dropPlan.sentences.retire, removed.sentences?.length ?? 0);
+  assert.equal(dropPlan.questions.retire, removed.questions?.length ?? 0);
+  importContent(db, dropped);
+
+  assert.equal((db.prepare('SELECT COUNT(*) AS n FROM word').get() as { n: number }).n, 20);
+  assert.equal((db.prepare("SELECT archived FROM word WHERE key = 's1-curious'").get() as { archived: number }).archived, 1);
+  assert.equal((db.prepare('SELECT COUNT(*) AS n FROM study_event WHERE word_id = ?').get(word.id) as { n: number }).n, 1);
+  const books = (await app.inject({ method: 'GET', url: '/api/textbooks', headers: auth })).json();
+  assert.equal(books[0].units[0].wordCount, 19);
+  const groups = (await app.inject({ method: 'GET', url: `/api/units/${unitId}/groups`, headers: auth })).json();
+  assert.equal(groups.groups[0].preview.includes('curious'), false);
+  const review = (await app.inject({ method: 'GET', url: '/api/review/today', headers: auth })).json();
+  assert.equal(review.words.some((w: { headword: string }) => w.headword === 'curious'), false);
+  const answer = await app.inject({
+    method: 'POST', url: `/api/questions/${question.id}/answer`, headers: auth, payload: { answer: 'x' },
+  });
+  assert.equal(answer.statusCode, 404);
+  assert.equal(answer.body.includes(question.analysis), false);
+  const report = (await app.inject({ method: 'GET', url: '/api/admin/report', headers: { 'x-admin-password': 'secret-pw' } })).json();
+  assert.equal(report.hardWords.some((w: { headword: string }) => w.headword === 'curious'), true);
+  const csv = await app.inject({ method: 'GET', url: '/api/admin/events.csv', headers: { 'x-admin-password': 'secret-pw' } });
+  assert.equal(csv.body.includes('curious'), true);
+  const exported = exportContent(db, 'sample');
+  assert.equal(exported!.units[0].words.some((w) => w.key === 's1-curious'), false);
+
+  const noPassage: ContentFile = { ...dropped, units: dropped.units.map((u) => ({ ...u, passages: undefined })) };
+  importContent(db, noPassage);
+  const passages = (await app.inject({ method: 'GET', url: `/api/units/${unitId}/passages`, headers: auth })).json();
+  assert.equal(passages.passages.length, 0);
+  assert.equal((db.prepare('SELECT COUNT(*) AS n FROM passage').get() as { n: number }).n, 1);
+  assert.equal((await app.inject({
+    method: 'POST', url: `/api/units/${unitId}/follow`, headers: auth,
+    payload: { key: 'sample-u1-demo', seq: 1 },
+  })).statusCode, 404);
+
+  const back = planImport(db, sample);
+  assert.equal(back.words.restore, 1);
+  assert.equal(back.words.add, 0);
+  assert.equal(back.passages.restore, 1);
+  assert.equal(back.needsConfirm, false);
+  importContent(db, sample);
+  assert.equal((db.prepare("SELECT id, archived FROM word WHERE key = 's1-curious'").get() as { id: number; archived: number }).id, word.id);
+  assert.equal((db.prepare("SELECT archived FROM word WHERE key = 's1-curious'").get() as { archived: number }).archived, 0);
+  assert.equal((await app.inject({ method: 'GET', url: `/api/units/${unitId}/passages`, headers: auth })).json().passages.length, 1);
 });
 
 test('未解锁分组的真题不能作答，也不泄答案', async () => {

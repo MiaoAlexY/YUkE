@@ -114,6 +114,107 @@ export interface ImportStats {
   passages: number;
 }
 
+export interface KindDiff {
+  /** 本次会从在用改为下架的行数 */
+  retire: number;
+  /** 库里还没有这个 key，会新增 */
+  add: number;
+  /** 已下架的 key 重新出现，会恢复为在用。不计入新增 */
+  restore: number;
+}
+
+export interface ImportPlan {
+  words: KindDiff;
+  sentences: KindDiff;
+  questions: KindDiff;
+  passages: KindDiff;
+  /** 有下架或新增时，管理页和命令行须显式确认后才写入 */
+  needsConfirm: boolean;
+  message: string;
+}
+
+interface ContentKeys {
+  words: Set<string>;
+  sentences: Set<string>;
+  questions: Set<string>;
+  passages: Set<string>;
+}
+
+function contentKeys(c: ContentFile): ContentKeys {
+  const words = new Set<string>();
+  const sentences = new Set<string>();
+  const questions = new Set<string>();
+  const passages = new Set<string>();
+  for (const u of c.units ?? []) {
+    for (const w of u.words ?? []) {
+      if (w.key) words.add(w.key);
+      for (const s of w.sentences ?? []) if (s.key) sentences.add(s.key);
+      for (const q of w.questions ?? []) if (q.key) questions.add(q.key);
+    }
+    for (const p of u.passages ?? []) if (p.key) passages.add(p.key);
+  }
+  return { words, sentences, questions, passages };
+}
+
+function diffKind(all: Map<string, number>, activeHere: Set<string>, incoming: Set<string>): KindDiff {
+  let add = 0;
+  let restore = 0;
+  let retire = 0;
+  for (const key of incoming) {
+    if (!all.has(key)) add++;
+    else if (all.get(key) === 1) restore++;
+  }
+  for (const key of activeHere) if (!incoming.has(key)) retire++;
+  return { retire, add, restore };
+}
+
+function importMessage(d: { words: KindDiff; sentences: KindDiff; questions: KindDiff; passages: KindDiff }): string {
+  const bits = [
+    `下架 ${d.words.retire} 个旧词、新增 ${d.words.add} 个新词`,
+    `下架 ${d.sentences.retire} 条旧原句、新增 ${d.sentences.add} 条新原句`,
+    `下架 ${d.questions.retire} 道旧真题、新增 ${d.questions.add} 道新真题`,
+    `下架 ${d.passages.retire} 篇旧课文、新增 ${d.passages.add} 篇新课文`,
+  ];
+  const back = [
+    d.words.restore ? `${d.words.restore} 个词` : '',
+    d.sentences.restore ? `${d.sentences.restore} 条原句` : '',
+    d.questions.restore ? `${d.questions.restore} 道真题` : '',
+    d.passages.restore ? `${d.passages.restore} 篇课文` : '',
+  ].filter(Boolean);
+  const restore = back.length ? `，并重新上架 ${back.join('、')}` : '';
+  return `本次导入将${bits.join('，')}${restore}，请确认是否继续`;
+}
+
+/** 对照库里已有的 key，算出下架 / 新增。不写库。校验通过后再调用。 */
+export function planImport(db: DB, c: ContentFile): ImportPlan {
+  const keys = contentKeys(c);
+  const tb = db.prepare('SELECT id FROM textbook WHERE code = ?').get(c.textbook.code) as { id: number } | undefined;
+  const allOf = (table: string) => new Map(
+    (db.prepare(`SELECT key, archived FROM ${table}`).all() as { key: string; archived: number }[])
+      .map((r) => [r.key, r.archived]),
+  );
+  const activeOf = (sql: string) => new Set(
+    tb ? (db.prepare(sql).all(tb.id) as { key: string }[]).map((r) => r.key) : [],
+  );
+  const words = diffKind(allOf('word'), activeOf(
+    `SELECT w.key AS key FROM word w JOIN unit u ON u.id = w.unit_id WHERE u.textbook_id = ? AND w.archived = 0`,
+  ), keys.words);
+  const sentences = diffKind(allOf('sentence'), activeOf(
+    `SELECT s.key AS key FROM sentence s JOIN word w ON w.id = s.word_id JOIN unit u ON u.id = w.unit_id
+     WHERE u.textbook_id = ? AND s.archived = 0`,
+  ), keys.sentences);
+  const questions = diffKind(allOf('question'), activeOf(
+    `SELECT q.key AS key FROM question q JOIN word w ON w.id = q.word_id JOIN unit u ON u.id = w.unit_id
+     WHERE u.textbook_id = ? AND q.archived = 0`,
+  ), keys.questions);
+  const passages = diffKind(allOf('passage'), activeOf(
+    `SELECT p.key AS key FROM passage p JOIN unit u ON u.id = p.unit_id WHERE u.textbook_id = ? AND p.archived = 0`,
+  ), keys.passages);
+  const needsConfirm = [words, sentences, questions, passages].some((d) => d.retire > 0 || d.add > 0);
+  const message = importMessage({ words, sentences, questions, passages });
+  return { words, sentences, questions, passages, needsConfirm, message };
+}
+
 export function importContent(db: DB, c: ContentFile): ImportStats {
   const errors = validateContent(c);
   if (errors.length) throw new Error(`内容校验未通过：\n- ${errors.join('\n- ')}`);
@@ -130,37 +231,47 @@ export function importContent(db: DB, c: ContentFile): ImportStats {
        ON CONFLICT(textbook_id, seq) DO UPDATE SET title = excluded.title RETURNING id`,
     );
     const upWord = db.prepare(
-      `INSERT INTO word (key, unit_id, seq, headword, phonetic, pos, meaning, syllables, example_en, example_cn, image_url)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO word (key, unit_id, seq, headword, phonetic, pos, meaning, syllables, example_en, example_cn, image_url, archived)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
        ON CONFLICT(key) DO UPDATE SET unit_id = excluded.unit_id, seq = excluded.seq, headword = excluded.headword,
          phonetic = excluded.phonetic, pos = excluded.pos, meaning = excluded.meaning, syllables = excluded.syllables,
-         example_en = excluded.example_en, example_cn = excluded.example_cn, image_url = excluded.image_url
+         example_en = excluded.example_en, example_cn = excluded.example_cn, image_url = excluded.image_url,
+         archived = 0
        RETURNING id`,
     );
     // 已审核的讲解不被导入覆盖，除非新文件也给出了讲解；原句文本改了而没给讲解时清空旧讲解，避免讲解对不上句子
     const upSentence = db.prepare(
-      `INSERT INTO sentence (key, word_id, text, translation, explanation, explanation_status)
-       VALUES (?, ?, ?, ?, ?, ?)
+      `INSERT INTO sentence (key, word_id, text, translation, explanation, explanation_status, archived)
+       VALUES (?, ?, ?, ?, ?, ?, 0)
        ON CONFLICT(key) DO UPDATE SET word_id = excluded.word_id, text = excluded.text, translation = excluded.translation,
          explanation = CASE WHEN excluded.explanation IS NOT NULL THEN excluded.explanation
                             WHEN sentence.text = excluded.text THEN sentence.explanation ELSE NULL END,
          explanation_status = CASE WHEN excluded.explanation IS NOT NULL THEN excluded.explanation_status
-                                   WHEN sentence.text = excluded.text THEN sentence.explanation_status ELSE 'none' END`,
+                                   WHEN sentence.text = excluded.text THEN sentence.explanation_status ELSE 'none' END,
+         archived = 0`,
     );
     const upQuestion = db.prepare(
-      `INSERT INTO question (key, word_id, type, stem, options, answer, analysis) VALUES (?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO question (key, word_id, type, stem, options, answer, analysis, archived) VALUES (?, ?, ?, ?, ?, ?, ?, 0)
        ON CONFLICT(key) DO UPDATE SET word_id = excluded.word_id, type = excluded.type, stem = excluded.stem,
-         options = excluded.options, answer = excluded.answer, analysis = excluded.analysis`,
+         options = excluded.options, answer = excluded.answer, analysis = excluded.analysis, archived = 0`,
     );
 
     const upPassage = db.prepare(
-      `INSERT INTO passage (key, unit_id, seq, title, note) VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT(key) DO UPDATE SET unit_id = excluded.unit_id, seq = excluded.seq, title = excluded.title, note = excluded.note
+      `INSERT INTO passage (key, unit_id, seq, title, note, archived) VALUES (?, ?, ?, ?, ?, 0)
+       ON CONFLICT(key) DO UPDATE SET unit_id = excluded.unit_id, seq = excluded.seq, title = excluded.title,
+         note = excluded.note, archived = 0
        RETURNING id`,
     );
     const clearLines = db.prepare('DELETE FROM passage_line WHERE passage_id = ?');
     const upLine = db.prepare('INSERT INTO passage_line (passage_id, seq, en, cn) VALUES (?, ?, ?, ?)');
     const stats: ImportStats = { units: 0, words: 0, sentences: 0, questions: 0, passages: 0 };
+    const keys = contentKeys(c);
+    db.exec('CREATE TEMP TABLE IF NOT EXISTS import_keys (kind TEXT, key TEXT, PRIMARY KEY (kind, key))');
+    db.exec('DELETE FROM import_keys');
+    const remember = db.prepare('INSERT INTO import_keys (kind, key) VALUES (?, ?)');
+    for (const [kind, set] of Object.entries(keys) as [string, Set<string>][]) {
+      for (const key of set) remember.run(kind, key);
+    }
     for (const u of c.units) {
       const unit = upUnit.get(tb.id, u.seq, u.title) as { id: number };
       stats.units++;
@@ -180,10 +291,6 @@ export function importContent(db: DB, c: ContentFile): ImportStats {
           stats.questions++;
         }
       });
-      const keep = new Set((u.passages ?? []).map((p) => p.key));
-      const stale = db.prepare('SELECT id, key FROM passage WHERE unit_id = ?').all(unit.id) as { id: number; key: string }[];
-      const delPassage = db.prepare('DELETE FROM passage WHERE id = ?');
-      for (const row of stale) if (!keep.has(row.key)) delPassage.run(row.id);
       (u.passages ?? []).forEach((p, i) => {
         const passage = upPassage.get(p.key, unit.id, i + 1, p.title, p.note ?? null) as { id: number };
         clearLines.run(passage.id);
@@ -191,6 +298,19 @@ export function importContent(db: DB, c: ContentFile): ImportStats {
         stats.passages++;
       });
     }
+    // 文件里没有的 key 只下架，不删除，学生进度和外键都留着
+    const archive = (table: string, kind: string, scope: string) => {
+      db.prepare(
+        `UPDATE ${table} SET archived = 1 WHERE archived = 0 AND ${scope}
+         AND key NOT IN (SELECT key FROM import_keys WHERE kind = ?)`,
+      ).run(tb.id, kind);
+    };
+    archive('word', 'words', 'unit_id IN (SELECT id FROM unit WHERE textbook_id = ?)');
+    archive('sentence', 'sentences',
+      'word_id IN (SELECT w.id FROM word w JOIN unit u ON u.id = w.unit_id WHERE u.textbook_id = ?)');
+    archive('question', 'questions',
+      'word_id IN (SELECT w.id FROM word w JOIN unit u ON u.id = w.unit_id WHERE u.textbook_id = ?)');
+    archive('passage', 'passages', 'unit_id IN (SELECT id FROM unit WHERE textbook_id = ?)');
     return stats;
   });
 }
@@ -203,10 +323,10 @@ export function exportContent(db: DB, code: string): ContentFile | null {
   const opt = <T>(v: T | null): T | undefined => (v == null ? undefined : v);
   const units = db.prepare('SELECT id, seq, title FROM unit WHERE textbook_id = ? ORDER BY seq').all(tb.id) as
     { id: number; seq: number; title: string }[];
-  const wordsOf = db.prepare('SELECT * FROM word WHERE unit_id = ? ORDER BY seq');
-  const sentencesOf = db.prepare('SELECT * FROM sentence WHERE word_id = ? ORDER BY id');
-  const questionsOf = db.prepare('SELECT * FROM question WHERE word_id = ? ORDER BY id');
-  const passagesOf = db.prepare('SELECT * FROM passage WHERE unit_id = ? ORDER BY seq, id');
+  const wordsOf = db.prepare('SELECT * FROM word WHERE unit_id = ? AND archived = 0 ORDER BY seq');
+  const sentencesOf = db.prepare('SELECT * FROM sentence WHERE word_id = ? AND archived = 0 ORDER BY id');
+  const questionsOf = db.prepare('SELECT * FROM question WHERE word_id = ? AND archived = 0 ORDER BY id');
+  const passagesOf = db.prepare('SELECT * FROM passage WHERE unit_id = ? AND archived = 0 ORDER BY seq, id');
   const linesOf = db.prepare('SELECT en, cn FROM passage_line WHERE passage_id = ? ORDER BY seq, id');
   return {
     textbook: { code: tb.code, name: tb.name },
@@ -236,6 +356,6 @@ export function exportContent(db: DB, code: string): ContentFile | null {
         })),
       })),
       };
-    }),
+    }).filter((u) => u.words.length > 0),
   };
 }

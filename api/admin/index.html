@@ -28,6 +28,7 @@
   .card b { display: block; font-size: 24px; }
   .muted { color: #6b7877; font-size: 13px; }
   .ok { color: var(--green); } .err { color: var(--red); }
+  .warn { color: #8a5a00; background: #fff8e8; border: 1px solid #f0e0b0; padding: 8px 12px; border-radius: 6px; }
   ul.errors { color: var(--red); max-height: 320px; overflow: auto; margin: 8px 0; }
   .scroll { overflow-x: auto; }
   [hidden] { display: none !important; }
@@ -51,7 +52,7 @@
   <div id="panel" hidden>
     <section>
       <h2>内容导入</h2>
-      <p class="muted">用 Excel 编辑词书：先下载模板或现有内容，改完上传。上传后先校验，全部通过才能导入；按编号增量更新，学生进度不丢。</p>
+      <p class="muted">用 Excel 编辑词书：先下载模板或现有内容，改完上传。上传后先校验，全部通过才能导入。按编号更新；文件里没有的词、原句、真题和课文会下架，不会从数据库删掉。有下架或新增时，须看清提示后再点确认导入。</p>
       <div class="row">
         <button class="secondary" data-download="/api/admin/template.xlsx">下载模板（含示例）</button>
         <input type="file" id="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">
@@ -153,7 +154,7 @@ async function upload(dryRun) {
   out.replaceChildren(el('p', { class: 'muted' }, dryRun ? '校验中…' : '导入中…'));
   $('#checkBtn').disabled = $('#importBtn').disabled = true;
   try {
-    const res = await api(`/api/admin/import${dryRun ? '?dryRun=1' : ''}`, {
+    const res = await api(`/api/admin/import${dryRun ? '?dryRun=1' : '?confirm=1'}`, {
       method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file,
     });
     const r = await res.json();
@@ -162,10 +163,13 @@ async function upload(dryRun) {
         el('ul', { class: 'errors' }, ...r.errors.map((m) => el('li', {}, m))));
     } else {
       const s = r.summary;
-      out.replaceChildren(el('p', { class: 'ok' },
+      const nodes = [];
+      if (r.message) nodes.push(el('p', { class: r.needsConfirm && !r.imported ? 'warn' : 'muted' }, r.message));
+      nodes.push(el('p', { class: 'ok' },
         `${r.imported ? '导入完成' : '校验通过'}：${r.textbook.name}（${r.textbook.code}），${s.units} 个单元、${s.words} 个词、` +
         `${s.sentences} 条课外原句（${s.approvedExplanations} 条讲解已审核）、${s.questions} 道真题。` +
         (r.imported ? '' : '确认无误后点「确认导入」。')));
+      out.replaceChildren(...nodes);
       $('#importBtn').disabled = r.imported;
       if (r.imported) loadBooks();
     }
