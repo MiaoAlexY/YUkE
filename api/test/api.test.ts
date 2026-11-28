@@ -5,6 +5,7 @@ import { buildApp } from '../src/app.ts';
 import { importContent, validateContent, type ContentFile } from '../src/content.ts';
 import { config } from '../src/config.ts';
 import { openDb } from '../src/db.ts';
+import { buildReport } from '../src/report.ts';
 
 process.env.NODE_ENV = 'test';
 const sample = JSON.parse(readFileSync(new URL('../../data/content/sample.json', import.meta.url), 'utf8')) as ContentFile;
@@ -181,4 +182,77 @@ test('切换英音 / 美音与注销账号', async () => {
   assert.equal(del.statusCode, 204);
   const after = await app.inject({ method: 'GET', url: '/api/me', headers: auth });
   assert.equal(after.statusCode, 401);
+});
+
+test('词表、专项练习与消消乐', async () => {
+  const { app, db, setClock } = setup();
+  const auth = await login(app);
+  const unitId = (await app.inject({ method: 'GET', url: '/api/textbooks', headers: auth })).json()[0].units[0].id;
+  const post = (payload: object) => app.inject({
+    method: 'POST', url: `/api/units/${unitId}/practice`, headers: auth, payload,
+  });
+
+  const lex = (await app.inject({ method: 'GET', url: `/api/units/${unitId}/words`, headers: auth })).json();
+  const open = lex.words.filter((w: { unlocked: boolean }) => w.unlocked);
+  const locked = lex.words.filter((w: { unlocked: boolean }) => !w.unlocked);
+  assert.equal(open.length, 14);
+  assert.equal(locked.length, 6);
+  assert.equal(locked[0].groupIndex, 1);
+  assert.equal(locked[0].meaning, undefined);
+  assert.equal(open[0].learned, false);
+  const choices = open[0].headwordChoices as string[];
+  assert.ok(choices.includes(open[0].headword));
+  assert.equal(new Set(choices).size, choices.length);
+  assert.ok(choices.length >= 2 && choices.length <= 4);
+  assert.ok((open[0].choices as string[]).includes(open[0].meaning));
+  const lockedHeads = new Set(locked.map((w: { headword: string }) => w.headword));
+  const laterMeanings = (db.prepare('SELECT meaning FROM word WHERE unit_id = ? ORDER BY seq LIMIT 6 OFFSET 14')
+    .all(unitId) as { meaning: string }[]).map((r) => r.meaning);
+  for (const w of open) {
+    for (const c of w.headwordChoices as string[]) assert.equal(lockedHeads.has(c), false);
+    for (const c of w.choices as string[]) assert.equal(laterMeanings.includes(c), false);
+  }
+
+  // 没学完也可以练当前组；未解锁的组不行；消消乐要等学完
+  assert.equal((await post({ mode: 'en2cn', groupIndex: 0, correct: 10, total: 14, wrong: 4, durationMs: 1000 })).statusCode, 200);
+  assert.equal((await post({ mode: 'en2cn', groupIndex: 0, correct: 15, total: 14, wrong: 0, durationMs: 1 })).statusCode, 400);
+  assert.equal((await post({ mode: 'spell', groupIndex: 1, correct: 1, total: 1, wrong: 0, durationMs: 1 })).statusCode, 403);
+  assert.equal((await post({ mode: 'nope', groupIndex: 0, correct: 1, total: 1, wrong: 0, durationMs: 1 })).statusCode, 400);
+  assert.equal((await post({ mode: 'link', groupIndex: null, correct: 14, total: 15, wrong: 0, durationMs: 1 })).statusCode, 400);
+  const early = await post({ mode: 'match', groupIndex: 0, correct: 14, total: 14, wrong: 0, durationMs: 1, cleared: true });
+  assert.equal(early.statusCode, 403);
+
+  await app.inject({ method: 'POST', url: `/api/units/${unitId}/groups/0/complete`, headers: auth });
+  const after = (await app.inject({ method: 'GET', url: `/api/units/${unitId}/words`, headers: auth })).json();
+  const learned = after.words.filter((w: { learnedToday: boolean }) => w.learnedToday);
+  assert.equal(learned.length, 14);
+  assert.equal(after.words.filter((w: { unlocked: boolean }) => w.unlocked).length, 20);
+  assert.equal(after.words.filter((w: { due: boolean }) => w.due).length, 0);
+
+  const short = await post({ mode: 'match', groupIndex: 0, correct: 13, total: 13, wrong: 1, durationMs: 1, cleared: true });
+  assert.equal(short.statusCode, 400);
+  const done = await post({ mode: 'match', groupIndex: 0, correct: 14, total: 14, wrong: 3, durationMs: 5000, cleared: true });
+  assert.equal(done.statusCode, 200);
+  assert.equal(done.json().matchCompleted, true);
+  // 再玩一局不重复记完成
+  await post({ mode: 'match', groupIndex: 0, correct: 14, total: 14, wrong: 0, durationMs: 1000, cleared: true });
+  const groups = (await app.inject({ method: 'GET', url: `/api/units/${unitId}/groups`, headers: auth })).json();
+  assert.equal(groups.groups[0].matchCompleted, true);
+  assert.equal(groups.groups[1].matchCompleted, false);
+  assert.equal((db.prepare("SELECT COUNT(*) AS n FROM module_progress WHERE module = 'match'").get() as { n: number }).n, 1);
+
+  const report = buildReport(db);
+  const match = report.practice.find((p) => p.mode === 'match');
+  assert.equal(match?.count, 2);
+  assert.equal(match?.wrong, 3);
+  assert.equal(report.overview.matchCleared, 1);
+
+  setClock('2026-11-20T02:00:00Z');
+  const next = (await app.inject({ method: 'GET', url: `/api/units/${unitId}/words`, headers: auth })).json();
+  assert.equal(next.words.filter((w: { learnedToday: boolean }) => w.learnedToday).length, 0);
+  assert.equal(next.words.filter((w: { due: boolean }) => w.due).length, 14);
+
+  await app.inject({ method: 'DELETE', url: '/api/me', headers: auth });
+  assert.equal((db.prepare('SELECT COUNT(*) AS n FROM practice_session').get() as { n: number }).n, 0);
+  assert.equal((db.prepare('SELECT COUNT(*) AS n FROM module_progress').get() as { n: number }).n, 0);
 });

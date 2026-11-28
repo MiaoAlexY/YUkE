@@ -85,3 +85,43 @@ export function parseBlank(text: string): { before: string; answer: string; afte
   if (!m) throw new Error(`句子缺少 [[目标词]] 标记：${text}`);
   return { before: m[1], answer: m[2], after: m[3] };
 }
+
+/** 专项练习与消消乐。mode 写入练习记录，label 给管理页。 */
+export const PRACTICE_LABEL: Record<string, string> = {
+  en2cn: '看英选义',
+  cn2en: '看义选英',
+  link: '连连看',
+  dictation: '纸笔听写',
+  spell: '拼写',
+  match: '消消乐',
+};
+
+/**
+ * 消消乐每局固定对数。PRD 要求方块数不随对错增减；
+ * 技术方案要求一组 14 词（28 张牌）在手机竖屏必要时分批。每局最多 6 对，最后一局可以更少。
+ */
+export const MATCH_PAIRS_PER_BOARD = 6;
+
+export function matchBoards(wordCount: number, perBoard = MATCH_PAIRS_PER_BOARD): number[] {
+  if (wordCount <= 0) return [];
+  if (perBoard <= 0) throw new Error('每局对数必须大于 0');
+  const boards: number[] = [];
+  let left = wordCount;
+  while (left > 0) {
+    boards.push(Math.min(perBoard, left));
+    left -= perBoard;
+  }
+  return boards;
+}
+
+/**
+ * 连连看时限（秒）。PRD 要求限时，没有规定秒数：每对 8 秒，最少 30 秒。
+ * 学生端用同一口径，改这里时要一起改 app/lib/practice_rules.dart。
+ */
+export const LINK_SECONDS_PER_PAIR = 8;
+export const LINK_MIN_SECONDS = 30;
+
+export function linkTimeLimitSeconds(pairs: number): number {
+  if (pairs <= 0) return LINK_MIN_SECONDS;
+  return Math.max(LINK_MIN_SECONDS, pairs * LINK_SECONDS_PER_PAIR);
+}

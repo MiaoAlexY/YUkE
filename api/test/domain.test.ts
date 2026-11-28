@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  addDays, answerMatches, groupRange, groupSizes, localDate, nextReview, parseBlank, streak,
+  addDays, answerMatches, groupRange, groupSizes, linkTimeLimitSeconds, localDate, matchBoards,
+  nextReview, parseBlank, streak,
 } from '../src/domain.ts';
 
 test('分组：53 词按 chunk 与 even 两种口径切分', () => {
@@ -41,4 +42,15 @@ test('连续打卡天数', () => {
 test('解析挖空标记', () => {
   assert.deepEqual(parseBlank('We [[discovered]] it.'), { before: 'We ', answer: 'discovered', after: ' it.' });
   assert.throws(() => parseBlank('no marker'));
+});
+
+test('消消乐分局固定对数，连连看时限有下限', () => {
+  assert.deepEqual(matchBoards(0), []);
+  assert.deepEqual(matchBoards(6), [6]);
+  assert.deepEqual(matchBoards(7), [6, 1]);
+  assert.deepEqual(matchBoards(14), [6, 6, 2]);
+  assert.equal(linkTimeLimitSeconds(1), 30);
+  assert.equal(linkTimeLimitSeconds(4), 32);
+  assert.equal(linkTimeLimitSeconds(14), 112);
+  assert.throws(() => matchBoards(3, 0));
 });

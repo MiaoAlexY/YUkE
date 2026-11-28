@@ -2,7 +2,9 @@ import 'package:material_ui/material_ui.dart';
 
 import '../models.dart';
 import '../widgets.dart';
+import 'match.dart';
 import 'study.dart';
+import 'wordlist.dart';
 
 /// 单元分组列表：单元内按顺序解锁，已完成的组可回看
 class UnitScreen extends StatefulWidget {
@@ -32,10 +34,24 @@ class _UnitScreenState extends State<UnitScreen> {
     if (mounted) _reload();
   }
 
+  Future<void> _match(GroupInfo g) async {
+    await Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => MatchScreen(unitId: widget.unitId, index: g.index),
+    ));
+    if (mounted) _reload();
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text(widget.title)),
+      appBar: AppBar(
+        title: Text(widget.title),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
+            builder: (_) => WordListScreen(unitId: widget.unitId),
+          )), child: const Text('词表')),
+        ],
+      ),
       body: FutureBuilder<UnitGroups>(
         future: _future,
         builder: (context, snap) {
@@ -77,14 +93,17 @@ class _UnitScreenState extends State<UnitScreen> {
                       child: g.completed ? const Icon(Icons.check) : g.unlocked ? Text('${g.index + 1}') : const Icon(Icons.lock),
                     ),
                     title: Text('第 ${g.index + 1} 组 · ${g.size} 个词'),
-                    subtitle: Text(g.preview.join(' · '), maxLines: 1, overflow: TextOverflow.ellipsis),
-                    trailing: Text(g.inProgress
-                        ? '学到 ${g.percent}%'
-                        : g.completed
-                            ? '再学一遍'
-                            : g.unlocked
-                                ? '去学习'
-                                : '完成上一组后解锁'),
+                    subtitle: Text(
+                      '${g.preview.join(' · ')}\n${g.inProgress ? '学到 ${g.percent}%' : g.completed ? '已完成，点此再学一遍' : g.unlocked ? '去学习' : '完成上一组后解锁'}',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    trailing: g.completed
+                        ? TextButton(
+                            onPressed: () => _match(g),
+                            child: Text(g.matchCompleted ? '再玩' : '消消乐'),
+                          )
+                        : null,
                     enabled: g.unlocked,
                     onTap: g.unlocked ? () => _study(g) : null,
                   ),

@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../models.dart';
 import '../widgets.dart';
 import 'exercises.dart';
+import 'match.dart';
 
 /// 一组单词的学习流程：
 /// 逐词（学 → 选 → 拆 → 拼 → 写）→ 课外原句（AI 讲解 → 填空）→ 真题 → 打卡
@@ -217,6 +218,13 @@ class _StudyScreenState extends State<StudyScreen> {
         const SizedBox(height: 8),
         const Text('这些词明天会进入复习，记得回来哦。', textAlign: TextAlign.center),
         const SizedBox(height: 32),
+        FilledButton(
+          onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
+            builder: (_) => MatchScreen(unitId: widget.unitId, index: widget.index),
+          )),
+          child: const Text('玩本组消消乐'),
+        ),
+        const SizedBox(height: 12),
         if (d.nextIndex != null)
           FilledButton(
             onPressed: () => Navigator.of(context).pushReplacement(MaterialPageRoute<void>(

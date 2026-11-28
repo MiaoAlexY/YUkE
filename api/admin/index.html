@@ -199,20 +199,24 @@ async function loadReport() {
   const o = r.overview, g = r.groupMinutes;
   const card = (label, value, note) => el('div', { class: 'card' }, el('span', { class: 'muted' }, label), el('b', {}, value), note ? el('span', { class: 'muted' }, note) : '');
   const t = () => el('table');
-  const steps = t(), stopped = t(), hard = t(), users = t();
+  const steps = t(), practice = t(), stopped = t(), hard = t(), users = t();
   out.replaceChildren(
     el('div', { class: 'cards' },
       card('注册人数', o.users), card('有学习记录', o.activeUsers),
       card('开始的组次', o.startedGroups), card('学完的组次', o.completedGroups,
         o.startedGroups ? `完成率 ${Math.round(o.completedGroups / o.startedGroups * 100)}%` : ''),
-      card('学完一组用时（中位数）', g.median == null ? '—' : `${g.median} 分钟`, g.count ? `最短 ${g.min}，最长 ${g.max}，共 ${g.count} 组` : '')),
+      card('学完一组用时（中位数）', g.median == null ? '—' : `${g.median} 分钟`, g.count ? `最短 ${g.min}，最长 ${g.max}，共 ${g.count} 组` : ''),
+      card('消消乐完成', o.matchCleared ?? 0, '学完一组并消除全部词的组次')),
     el('h3', {}, '各步骤'), el('p', { class: 'muted' }, '平均用时不含超过 5 分钟的记录（视为离开）。'), el('div', { class: 'scroll' }, steps),
+    el('h3', {}, '专项练习与消消乐'), el('div', { class: 'scroll' }, practice),
     el('h3', {}, `没学完就离开的组（${o.inProgressGroups} 个）：最后完成的步骤`), stopped,
     el('h3', {}, '最难的词（错误率最高的 15 个）'), el('div', { class: 'scroll' }, hard),
     el('h3', {}, '每位学生'), el('div', { class: 'scroll' }, users),
   );
   table(steps, [['步骤', (s) => s.label], ['次数', (s) => s.count, true], ['平均用时（秒）', (s) => s.avgSeconds, true],
     ['正确率', (s) => pct(s.accuracy), true], ['离开次数', (s) => s.idleCount, true]], r.steps);
+  table(practice, [['练习', (s) => s.label], ['次数', (s) => s.count, true], ['正确率', (s) => pct(s.accuracy), true],
+    ['点错', (s) => s.wrong, true]], r.practice || [], '还没有');
   table(stopped, [['最后完成的步骤', (s) => s.label], ['组数', (s) => s.count, true]], r.stoppedAfter, '没有');
   table(hard, [['单词', (w) => w.headword], ['释义', (w) => w.meaning], ['作答', (w) => w.answered, true],
     ['答错', (w) => w.wrong, true], ['错误率', (w) => pct(w.errorRate), true]], r.hardWords);

@@ -209,8 +209,9 @@ void main() {
     expect(events.map((e) => e['correct']), [null, false, true, true, true, true, true]);
     expect(events.every((e) => e['wordId'] == 7 && e['durationMs'] is int && e['step'] is int), isTrue);
 
-    // 打卡
+    // 打卡，并解锁本组消消乐
     expect(find.text('今日打卡成功！'), findsOneWidget);
+    expect(find.text('玩本组消消乐'), findsOneWidget);
     expect(find.textContaining('答对 5/6'), findsOneWidget);
     expect(calls, contains('POST /api/units/1/groups/0/complete'));
     await tester.pump(const Duration(seconds: 2)); // 等撒花动画结束

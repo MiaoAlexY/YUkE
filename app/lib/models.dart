@@ -46,16 +46,20 @@ class Textbook {
 }
 
 class GroupInfo {
-  GroupInfo(this.index, this.size, this.completed, this.unlocked, this.preview, [this.percent]);
+  GroupInfo(this.index, this.size, this.completed, this.unlocked, this.preview, [this.percent, this.matchCompleted = false]);
   final int index, size;
   final bool completed, unlocked;
+
+  /// 本组消消乐已打完一局
+  final bool matchCompleted;
   final List<String> preview;
 
   /// 学到一半时的完成百分比，未开始或已完成为 null
   final int? percent;
   bool get inProgress => percent != null;
   factory GroupInfo.fromJson(Map<String, dynamic> j) => GroupInfo(j['index'] as int, j['size'] as int,
-      j['completed'] as bool, j['unlocked'] as bool, (j['preview'] as List).cast<String>(), j['percent'] as int?);
+      j['completed'] as bool, j['unlocked'] as bool, (j['preview'] as List).cast<String>(), j['percent'] as int?,
+      j['matchCompleted'] == true);
 }
 
 class UnitGroups {
@@ -72,11 +76,15 @@ class UnitGroups {
 
 class Word {
   Word({required this.id, required this.headword, this.phonetic, this.pos, required this.meaning,
-      required this.syllables, this.exampleEn, this.exampleCn, this.image, required this.choices});
+      required this.syllables, this.exampleEn, this.exampleCn, this.image, required this.choices,
+      this.headwordChoices = const []});
   final int id;
   final String headword, meaning;
   final String? phonetic, pos, exampleEn, exampleCn, image;
   final List<String> syllables, choices;
+
+  /// 看义选英的四个单词选项。主路径不用
+  final List<String> headwordChoices;
 
   factory Word.fromJson(Map<String, dynamic> j) => Word(
         id: j['id'] as int,
@@ -89,7 +97,43 @@ class Word {
         exampleCn: j['exampleCn'] as String?,
         image: j['image'] as String?,
         choices: (j['choices'] as List).cast<String>(),
+        headwordChoices: (j['headwordChoices'] as List?)?.cast<String>() ?? const [],
       );
+}
+
+/// 词表里的一条：未解锁的组只有单词，没有释义
+class LexiconWord {
+  LexiconWord({required this.groupIndex, required this.unlocked, required this.learned, required this.learnedToday,
+      required this.due, required this.word});
+  final int groupIndex;
+  final bool unlocked, learned, learnedToday, due;
+  final Word word;
+
+  factory LexiconWord.fromJson(Map<String, dynamic> j) {
+    final unlocked = j['unlocked'] as bool;
+    return LexiconWord(
+      groupIndex: j['groupIndex'] as int,
+      unlocked: unlocked,
+      learned: j['learned'] == true,
+      learnedToday: j['learnedToday'] == true,
+      due: j['due'] == true,
+      word: unlocked
+          ? Word.fromJson(j)
+          : Word(id: j['id'] as int, headword: j['headword'] as String, meaning: '', syllables: const [], choices: const []),
+    );
+  }
+}
+
+class UnitLexicon {
+  UnitLexicon(this.unitId, this.title, this.words);
+  final int unitId;
+  final String title;
+  final List<LexiconWord> words;
+  factory UnitLexicon.fromJson(Map<String, dynamic> j) {
+    final u = j['unit'] as Map<String, dynamic>;
+    return UnitLexicon(u['id'] as int, u['title'] as String,
+        (j['words'] as List).map((e) => LexiconWord.fromJson(e as Map<String, dynamic>)).toList());
+  }
 }
 
 class Sentence {
