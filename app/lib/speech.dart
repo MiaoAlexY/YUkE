@@ -34,13 +34,22 @@ class Speech {
     }
   }
 
-  /// 说完再返回，给课文自动播放用。插件不可用时立刻返回。
+  Future<void> stop() async {
+    try {
+      await _tts.stop();
+    } catch (_) {}
+  }
+
+  /// 说完再返回，给课文自动播放用。插件不回调时最多等 20 秒，并关掉「说完再返回」。
   Future<void> speakAndWait(String text) async {
     try {
       await _prepare();
       await _tts.awaitSpeakCompletion(true);
       await _tts.stop();
-      await _tts.speak(text);
+      await _tts.speak(text).timeout(const Duration(seconds: 20));
+    } catch (_) {}
+    try {
+      await _tts.awaitSpeakCompletion(false);
     } catch (_) {}
   }
 }

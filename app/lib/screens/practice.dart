@@ -10,16 +10,35 @@ import '../practice_rules.dart';
 import '../widgets.dart';
 import 'exercises.dart';
 
-Future<void> _save(BuildContext context, {required int unitId, int? groupIndex, required String mode,
+Future<bool> _save(BuildContext context, {required int unitId, int? groupIndex, required String mode,
     required int correct, required int total, required int wrong, required int durationMs}) async {
   try {
     await AppScope.of(context).api.submitPractice(
           unitId: unitId, groupIndex: groupIndex, mode: mode, correct: correct, total: total, wrong: wrong,
           durationMs: durationMs,
         );
+    return true;
   } catch (e) {
     if (context.mounted) showError(context, e);
+    return false;
   }
+}
+
+class _SaveFailed extends StatelessWidget {
+  const _SaveFailed({required this.onRetry});
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) => PageBody(
+        maxWidth: 480,
+        child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          const Text('结果没有保存', style: TextStyle(fontSize: 22), textAlign: TextAlign.center),
+          const SizedBox(height: 12),
+          const Text('网络没有连上，这一次还不算完成。', textAlign: TextAlign.center),
+          const SizedBox(height: 24),
+          FilledButton(onPressed: onRetry, child: const Text('重新提交')),
+        ]),
+      );
 }
 
 class _Done extends StatelessWidget {
@@ -69,6 +88,7 @@ class _DrillScreenState extends State<DrillScreen> {
   int _correct = 0;
   bool _done = false;
   bool _saved = false;
+  bool _failed = false;
   final _watch = Stopwatch()..start();
 
   String get _title => switch (widget.mode) {
@@ -83,14 +103,27 @@ class _DrillScreenState extends State<DrillScreen> {
       setState(() => _i++);
       return;
     }
+    _commit();
+  }
+
+  Future<void> _commit() async {
     if (_saved) return;
     _saved = true;
     final total = widget.words.length;
     final correct = _correct;
     final ms = _watch.elapsedMilliseconds;
-    setState(() => _done = true);
-    await _save(context, unitId: widget.unitId, groupIndex: widget.groupIndex, mode: widget.mode,
+    final ok = await _save(context, unitId: widget.unitId, groupIndex: widget.groupIndex, mode: widget.mode,
         correct: correct, total: total, wrong: total - correct, durationMs: ms);
+    if (!mounted) return;
+    setState(() {
+      if (ok) {
+        _done = true;
+        _failed = false;
+      } else {
+        _saved = false;
+        _failed = true;
+      }
+    });
   }
 
   @override
@@ -102,7 +135,9 @@ class _DrillScreenState extends State<DrillScreen> {
       appBar: AppBar(title: Text('$_title · ${_done ? widget.words.length : _i + 1}/${widget.words.length}')),
       body: _done
           ? _Done(title: '$_title结束', lines: [_accuracy(_correct, widget.words.length)])
-          : SingleChildScrollView(
+          : _failed
+              ? _SaveFailed(onRetry: _commit)
+              : SingleChildScrollView(
               child: PageBody(
                 child: widget.mode == 'spell'
                     ? WriteStep(key: ValueKey(_i), word: widget.words[_i], onDone: _next)
@@ -135,6 +170,7 @@ class _DictationScreenState extends State<DictationScreen> {
   final _unknown = <int>{};
   bool _done = false;
   bool _saved = false;
+  bool _failed = false;
   final _watch = Stopwatch()..start();
 
   @override
@@ -159,14 +195,24 @@ class _DictationScreenState extends State<DictationScreen> {
     final total = widget.words.length;
     final wrong = _unknown.length;
     final ms = _watch.elapsedMilliseconds;
-    setState(() => _done = true);
-    await _save(context, unitId: widget.unitId, groupIndex: widget.groupIndex, mode: 'dictation',
+    final ok = await _save(context, unitId: widget.unitId, groupIndex: widget.groupIndex, mode: 'dictation',
         correct: total - wrong, total: total, wrong: wrong, durationMs: ms);
+    if (!mounted) return;
+    setState(() {
+      if (ok) {
+        _done = true;
+        _failed = false;
+      } else {
+        _saved = false;
+        _failed = true;
+      }
+    });
   }
 
   @override
   Widget build(BuildContext context) {
     if (widget.words.isEmpty) return const Scaffold(body: Center(child: Text('没有可听写的词')));
+    if (_failed) return Scaffold(body: _SaveFailed(onRetry: _finish));
     if (_done) {
       final wrong = _unknown.length;
       return Scaffold(body: _Done(title: '听写结束', lines: ['写完 ${widget.words.length - wrong} 个 · 不会写 $wrong 个']));
@@ -235,6 +281,7 @@ class _LinkScreenState extends State<LinkScreen> {
   late int _left;
   bool _done = false;
   bool _saved = false;
+  bool _failed = false;
   bool _timeUp = false;
   Timer? _ticker;
   Timer? _hintTimer;
@@ -328,9 +375,18 @@ class _LinkScreenState extends State<LinkScreen> {
     final correct = _matched;
     final wrong = _wrong;
     final ms = _watch.elapsedMilliseconds;
-    setState(() => _done = true);
-    await _save(context, unitId: widget.unitId, groupIndex: widget.groupIndex, mode: 'link',
+    final ok = await _save(context, unitId: widget.unitId, groupIndex: widget.groupIndex, mode: 'link',
         correct: correct, total: total, wrong: wrong, durationMs: ms);
+    if (!mounted) return;
+    setState(() {
+      if (ok) {
+        _done = true;
+        _failed = false;
+      } else {
+        _saved = false;
+        _failed = true;
+      }
+    });
   }
 
   @override
@@ -338,6 +394,7 @@ class _LinkScreenState extends State<LinkScreen> {
     if (widget.words.length < 2) {
       return const Scaffold(body: Center(child: Text('至少需要 2 个词才能连连看')));
     }
+    if (_failed) return Scaffold(body: _SaveFailed(onRetry: _finish));
     if (_done) {
       return Scaffold(body: _Done(title: '连连看结束', lines: [
         if (_timeUp) '时间到',

@@ -18,6 +18,14 @@ function setup(start = '2026-11-19T02:00:00Z', groupSize = config.groupSize) {
   return { app, db, setClock: (iso: string) => { clock = new Date(iso); } };
 }
 
+async function studied(app: ReturnType<typeof setup>['app'], auth: { authorization: string }, unitId: number, groupIndex = 0) {
+  const r = await app.inject({
+    method: 'POST', url: '/api/events', headers: auth,
+    payload: { unitId, groupIndex, step: 0, kind: 'learn', durationMs: 500 },
+  });
+  assert.equal(r.statusCode, 200);
+}
+
 async function login(app: ReturnType<typeof setup>['app']) {
   const r = await app.inject({ method: 'POST', url: '/api/users', payload: { nickname: '小明' } });
   assert.equal(r.statusCode, 200);
@@ -103,7 +111,8 @@ test('主路径：分组 → 学习 → 真题与错题本 → 打卡 → 复习
   const sr = (await app.inject({ method: 'POST', url: `/api/questions/${spell.id}/answer`, headers: auth, payload: { answer: ' JOURNEY ' } })).json();
   assert.equal(sr.correct, true);
 
-  // 完成第一组：打卡、解锁第二组
+  // 完成第一组：打卡、解锁第二组。须先有学习记录，不能空提交
+  await studied(app, auth, unitId);
   const done = (await app.inject({ method: 'POST', url: `/api/units/${unitId}/groups/0/complete`, headers: auth })).json();
   assert.deepEqual(done, { streak: 1, nextIndex: 1 });
   const g1 = await app.inject({ method: 'GET', url: `/api/units/${unitId}/groups/1`, headers: auth });
@@ -126,6 +135,7 @@ test('主路径：分组 → 学习 → 真题与错题本 → 打卡 → 复习
   assert.equal(me.stats.streak, 1, '今天未打卡不断签');
 
   // 重新完成第一组不重置复习进度
+  await studied(app, auth, unitId);
   await app.inject({ method: 'POST', url: `/api/units/${unitId}/groups/0/complete`, headers: auth });
   me = (await app.inject({ method: 'GET', url: '/api/me', headers: auth })).json();
   assert.equal(me.stats.dueReviews, 13);
@@ -222,6 +232,7 @@ test('词表、专项练习与消消乐', async () => {
   const early = await post({ mode: 'match', groupIndex: 0, correct: 14, total: 14, wrong: 0, durationMs: 1, cleared: true });
   assert.equal(early.statusCode, 403);
 
+  await studied(app, auth, unitId);
   await app.inject({ method: 'POST', url: `/api/units/${unitId}/groups/0/complete`, headers: auth });
   const after = (await app.inject({ method: 'GET', url: `/api/units/${unitId}/words`, headers: auth })).json();
   const learned = after.words.filter((w: { learnedToday: boolean }) => w.learnedToday);
@@ -295,6 +306,7 @@ test('学习计划档位可配，课文跟读只记原创示例句', async () =>
   assert.equal(plan.today.linesFollowed, 1);
   assert.equal(plan.tier, 'easy');
 
+  await studied(app, auth, unitId);
   await app.inject({ method: 'POST', url: `/api/units/${unitId}/groups/0/complete`, headers: auth });
   plan = (await app.inject({ method: 'GET', url: '/api/plan', headers: auth })).json();
   assert.equal(plan.today.wordsLearned, 14);
@@ -307,6 +319,31 @@ test('学习计划档位可配，课文跟读只记原创示例句', async () =>
 
   await app.inject({ method: 'DELETE', url: '/api/me', headers: auth });
   assert.equal((db.prepare('SELECT COUNT(*) AS n FROM follow_log').get() as { n: number }).n, 0);
+});
+
+test('没学过不能直接完成一组', async () => {
+  const { app } = setup();
+  const auth = await login(app);
+  const unitId = (await app.inject({ method: 'GET', url: '/api/textbooks', headers: auth })).json()[0].units[0].id;
+  const res = await app.inject({ method: 'POST', url: `/api/units/${unitId}/groups/0/complete`, headers: auth });
+  assert.equal(res.statusCode, 403);
+  const groups = (await app.inject({ method: 'GET', url: `/api/units/${unitId}/groups`, headers: auth })).json();
+  assert.equal(groups.groups[1].unlocked, false);
+});
+
+test('重新导入去掉课文后，旧课文删除；说明须标明原创', async () => {
+  const db = openDb(':memory:');
+  importContent(db, sample);
+  assert.equal((db.prepare('SELECT COUNT(*) AS n FROM passage').get() as { n: number }).n, 1);
+  const stripped: ContentFile = { ...sample, units: sample.units.map((u) => ({ ...u, passages: undefined })) };
+  importContent(db, stripped);
+  assert.equal((db.prepare('SELECT COUNT(*) AS n FROM passage').get() as { n: number }).n, 0);
+  const bare: ContentFile = {
+    textbook: { code: 't', name: 't' },
+    units: [{ seq: 1, title: 'U', words: [{ key: 'a', headword: 'cat', meaning: '猫' }],
+      passages: [{ key: 'p', title: '课文', lines: [{ en: 'A cat.', cn: '一只猫。' }] }] }],
+  };
+  assert.ok(validateContent(bare).some((e) => e.includes('原创')));
 });
 
 test('未解锁分组的真题不能作答，也不泄答案', async () => {
@@ -332,6 +369,7 @@ test('复习和小组练习的干扰项不含未解锁组', async () => {
   const auth = await login(app);
   const unitId = (await app.inject({ method: 'GET', url: '/api/textbooks', headers: auth })).json()[0].units[0].id;
   // 20 词、每组 7：7+7+6。学完第 0 组后第 2 组（序号 15 起）仍锁着
+  await studied(app, auth, unitId);
   await app.inject({ method: 'POST', url: `/api/units/${unitId}/groups/0/complete`, headers: auth });
   const locked = db.prepare('SELECT headword, meaning FROM word ORDER BY seq LIMIT 6 OFFSET 14').all() as
     { headword: string; meaning: string }[];

@@ -15,6 +15,7 @@ class DeviceVoice implements Voice {
   final AudioPlayer _player = AudioPlayer();
   StreamSubscription<Amplitude>? _amps;
   int _t0 = 0;
+  int _take = 0;
 
   @override
   List<LevelSample> samples = [];
@@ -53,8 +54,9 @@ class DeviceVoice implements Voice {
       return;
     }
     final dir = await getTemporaryDirectory();
+    _take++;
     await _player.stop();
-    await _rec.start(_config, path: '${dir.path}/keyu-follow.m4a');
+    await _rec.start(_config, path: '${dir.path}/keyu-follow-$_take.m4a');
   }
 
   @override

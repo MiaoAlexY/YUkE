@@ -28,6 +28,38 @@ void main() {
     expect(expectedSpeakMs('Hear it then say it now'), 6 * 450);
   });
 
+  test('大约 100ms 一帧的中间停顿会降分', () {
+    final samples = <LevelSample>[
+      ..._steady(400, -15),
+      for (var t = 500; t <= 3100; t += 100) LevelSample(t, -80),
+      for (var t = 3200; t <= 3600; t += 100) LevelSample(t, -15),
+    ];
+    final paused = scoreFollow('habit', samples);
+    final steady = scoreFollow('habit', _steady(800, -15));
+    expect(paused, isNotNull);
+    expect(paused!.fluency, lessThan(steady!.fluency));
+    expect(paused.overall, lessThan(followHintLow));
+    expect(paused.hint, '可以再试一次');
+  });
+
+  test('响一声静一声交替不会显示读得不错', () {
+    final samples = <LevelSample>[
+      for (var t = 0; t <= 1600; t += 100) LevelSample(t, t ~/ 100 % 2 == 0 ? -15 : -80),
+    ];
+    final score = scoreFollow('habit', samples);
+    expect(score, isNotNull);
+    expect(score!.hint, isNot('读得不错'));
+  });
+
+  test('一直嗡远超预期时长时总分低于 60', () {
+    final score = scoreFollow('habit', _steady(10000, -15));
+    expect(score, isNotNull);
+    expect(score!.completeness, 100);
+    expect(score.fluency, 0);
+    expect(score.overall, lessThan(followHintLow));
+    expect(score.hint, '可以再试一次');
+  });
+
   test('没有足够样本时不打分', () {
     expect(scoreFollow('habit', const []), isNull);
     expect(scoreFollow('habit', const [LevelSample(0, -10)]), isNull);

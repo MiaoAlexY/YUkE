@@ -68,15 +68,30 @@ FollowScore? scoreFollow(String target, List<LevelSample> samples) {
   final sorted = [...samples]..sort((a, b) => a.atMs.compareTo(b.atMs));
   var voiced = 0;
   var total = 0;
-  var gaps = 0;
+  var silentRun = 0;
+  var heard = false;
+  var gapMs = 0;
+  var toggles = 0;
   for (var i = 1; i < sorted.length; i++) {
     final dt = sorted[i].atMs - sorted[i - 1].atMs;
-    if (dt <= 0 || dt > 2000) continue;
-    total += dt;
-    if (sorted[i].db > voicedDb) {
-      voiced += dt;
-    } else if (dt >= 400 && i > 1 && i < sorted.length - 1) {
-      gaps++;
+    if (dt <= 0) continue;
+    // 采样大约 100ms 一帧。停顿按连续安静时间累计，超过 2 秒的间隔也算，不再丢掉。
+    final slice = dt > 30000 ? 30000 : dt;
+    total += slice;
+    final loud = sorted[i].db > voicedDb;
+    if (loud) {
+      if (heard && silentRun >= 400) {
+        gapMs += silentRun;
+      } else if (heard && silentRun == 0 && slice >= 400) {
+        gapMs += slice;
+      }
+      if (heard && silentRun > 0) toggles++;
+      silentRun = 0;
+      heard = true;
+      voiced += slice;
+    } else {
+      if (heard && silentRun == 0) toggles++;
+      silentRun += slice;
     }
   }
   if (total < 200) return null;
@@ -87,10 +102,17 @@ FollowScore? scoreFollow(String target, List<LevelSample> samples) {
   final ratio = voiced / expected;
   if (ratio < 0.45) fluency -= ((0.45 - ratio) * 120).round();
   if (ratio > 1.8) fluency -= ((ratio - 1.8) * 40).round();
-  fluency -= gaps * 12;
-  if (voiced / total < 0.35) fluency -= 20;
+  if (gapMs >= 400) fluency -= (gapMs / 400).ceil() * 15;
+  // 出声和安静频繁交替（大约一帧一换）不是连贯跟读。
+  if (toggles >= 4) fluency -= toggles * 8;
+  if (total > 0 && voiced / total < 0.35) fluency -= 20;
   fluency = fluency.clamp(0, 100);
-  final overall = (completeness * 0.6 + fluency * 0.4).round().clamp(0, 100);
+  // 停顿很长或拖得太久时，流畅度要能把总分拉到 60 以下，不能被完整度 100 钉死。
+  final overall = (gapMs >= 400 || ratio > 1.8
+          ? completeness * 0.4 + fluency * 0.6
+          : completeness * 0.6 + fluency * 0.4)
+      .round()
+      .clamp(0, 100);
   return FollowScore(
     overall: overall,
     completeness: completeness,
