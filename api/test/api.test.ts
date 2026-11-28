@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { buildApp } from '../src/app.ts';
 import { importContent, validateContent, type ContentFile } from '../src/content.ts';
-import { config } from '../src/config.ts';
+import { config, parsePlanTier } from '../src/config.ts';
 import { openDb } from '../src/db.ts';
 import { buildReport } from '../src/report.ts';
 
@@ -255,4 +255,56 @@ test('词表、专项练习与消消乐', async () => {
   await app.inject({ method: 'DELETE', url: '/api/me', headers: auth });
   assert.equal((db.prepare('SELECT COUNT(*) AS n FROM practice_session').get() as { n: number }).n, 0);
   assert.equal((db.prepare('SELECT COUNT(*) AS n FROM module_progress').get() as { n: number }).n, 0);
+});
+
+test('学习计划档位可配，课文跟读只记原创示例句', async () => {
+  assert.deepEqual(parsePlanTier('easy', '轻松', undefined, 7, 2), { id: 'easy', label: '轻松', words: 7, lines: 2 });
+  assert.throws(() => parsePlanTier('easy', '轻松', 'nope', 7, 2));
+
+  const { app, db } = setup();
+  const auth = await login(app);
+  const unitId = (await app.inject({ method: 'GET', url: '/api/textbooks', headers: auth })).json()[0].units[0].id;
+
+  let plan = (await app.inject({ method: 'GET', url: '/api/plan', headers: auth })).json();
+  assert.equal(plan.tier, 'standard');
+  assert.equal(plan.provisional, true);
+  assert.equal(plan.today.wordsTarget, 14);
+  assert.equal(plan.today.linesTarget, 4);
+  assert.equal(plan.today.wordsLearned, 0);
+
+  const easy = await app.inject({ method: 'PATCH', url: '/api/plan', headers: auth, payload: { tier: 'easy' } });
+  assert.equal(easy.json().today.wordsTarget, 7);
+  assert.equal(easy.json().today.linesTarget, 2);
+  assert.equal((await app.inject({ method: 'PATCH', url: '/api/plan', headers: auth, payload: { tier: 'hard' } })).statusCode, 400);
+
+  const passages = (await app.inject({ method: 'GET', url: `/api/units/${unitId}/passages`, headers: auth })).json();
+  assert.match(passages.notice, /原创示例/);
+  assert.equal(passages.passages.length, 1);
+  assert.match(passages.passages[0].note, /非教材原文/);
+  assert.equal(passages.passages[0].lines.length, 4);
+  assert.equal(passages.passages[0].lines[0].seq, 1);
+
+  const follow = (seq: number) => app.inject({
+    method: 'POST', url: `/api/units/${unitId}/follow`, headers: auth,
+    payload: { key: 'sample-u1-demo', seq },
+  });
+  assert.equal((await follow(1)).statusCode, 200);
+  assert.equal((await follow(1)).statusCode, 200);
+  assert.equal((await follow(9)).statusCode, 404);
+  plan = (await app.inject({ method: 'GET', url: '/api/plan', headers: auth })).json();
+  assert.equal(plan.today.linesFollowed, 1);
+  assert.equal(plan.tier, 'easy');
+
+  await app.inject({ method: 'POST', url: `/api/units/${unitId}/groups/0/complete`, headers: auth });
+  plan = (await app.inject({ method: 'GET', url: '/api/plan', headers: auth })).json();
+  assert.equal(plan.today.wordsLearned, 14);
+
+  const wordId = (db.prepare("SELECT id FROM word WHERE key = 's1-curious'").get() as { id: number }).id;
+  assert.equal((await app.inject({
+    method: 'POST', url: '/api/events', headers: auth,
+    payload: { unitId, groupIndex: 0, step: 1, kind: 'read', wordId, durationMs: 1000 },
+  })).statusCode, 200);
+
+  await app.inject({ method: 'DELETE', url: '/api/me', headers: auth });
+  assert.equal((db.prepare('SELECT COUNT(*) AS n FROM follow_log').get() as { n: number }).n, 0);
 });

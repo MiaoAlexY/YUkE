@@ -207,6 +207,72 @@ class AnswerResult {
       AnswerResult(j['correct'] as bool, j['answer'] as String, j['analysis'] as String?);
 }
 
+class PassageLine {
+  PassageLine(this.seq, this.en, this.cn);
+  final int seq;
+  final String en, cn;
+  factory PassageLine.fromJson(Map<String, dynamic> j) =>
+      PassageLine(j['seq'] as int, j['en'] as String, j['cn'] as String);
+}
+
+class Passage {
+  Passage(this.key, this.title, this.note, this.lines);
+  final String key, title;
+  final String? note;
+  final List<PassageLine> lines;
+  factory Passage.fromJson(Map<String, dynamic> j) => Passage(j['key'] as String, j['title'] as String,
+      j['note'] as String?, (j['lines'] as List).map((e) => PassageLine.fromJson(e as Map<String, dynamic>)).toList());
+}
+
+class PassageSet {
+  PassageSet(this.unitId, this.title, this.notice, this.passages);
+  final int unitId;
+  final String title, notice;
+  final List<Passage> passages;
+  factory PassageSet.fromJson(Map<String, dynamic> j) {
+    final u = j['unit'] as Map<String, dynamic>;
+    return PassageSet(u['id'] as int, u['title'] as String, j['notice'] as String,
+        (j['passages'] as List).map((e) => Passage.fromJson(e as Map<String, dynamic>)).toList());
+  }
+}
+
+class PlanTierOption {
+  PlanTierOption(this.id, this.label, this.words, this.lines);
+  final String id, label;
+  final int words, lines;
+  factory PlanTierOption.fromJson(Map<String, dynamic> j) =>
+      PlanTierOption(j['id'] as String, j['label'] as String, j['words'] as int, j['lines'] as int);
+}
+
+class StudyPlan {
+  StudyPlan({required this.tier, required this.note, required this.tiers, required this.wordsLearned,
+      required this.linesFollowed, required this.wordsTarget, required this.linesTarget, required this.dueReviews});
+  final String tier, note;
+  final List<PlanTierOption> tiers;
+  final int wordsLearned, linesFollowed, wordsTarget, linesTarget, dueReviews;
+
+  String get label {
+    for (final t in tiers) {
+      if (t.id == tier) return t.label;
+    }
+    return tier;
+  }
+
+  factory StudyPlan.fromJson(Map<String, dynamic> j) {
+    final today = j['today'] as Map<String, dynamic>;
+    return StudyPlan(
+      tier: j['tier'] as String,
+      note: j['note'] as String,
+      tiers: (j['tiers'] as List).map((e) => PlanTierOption.fromJson(e as Map<String, dynamic>)).toList(),
+      wordsLearned: today['wordsLearned'] as int,
+      linesFollowed: today['linesFollowed'] as int,
+      wordsTarget: today['wordsTarget'] as int,
+      linesTarget: today['linesTarget'] as int,
+      dueReviews: today['dueReviews'] as int,
+    );
+  }
+}
+
 class CompleteResult {
   CompleteResult(this.streak, this.nextIndex);
   final int streak;

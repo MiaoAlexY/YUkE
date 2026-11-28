@@ -10,6 +10,7 @@ import 'package:keyu_app/main.dart';
 import 'package:keyu_app/models.dart';
 import 'package:keyu_app/screens/exercises.dart';
 import 'package:keyu_app/speech.dart';
+import 'package:keyu_app/voice.dart';
 import 'package:keyu_app/widgets.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -50,6 +51,18 @@ http.Client fakeBackend() => MockClient((req) async {
           body = {
             'user': {'id': 1, 'nickname': '小明', 'accent': 'us'},
             'stats': {'streak': 0, 'checkedInToday': false, 'learnedWords': 0, 'dueReviews': 0, 'wrongQuestions': 0},
+          };
+        case 'GET /api/plan':
+          body = {
+            'tier': 'standard',
+            'provisional': true,
+            'note': '各档数字暂定',
+            'tiers': [
+              {'id': 'easy', 'label': '轻松', 'words': 7, 'lines': 2},
+              {'id': 'standard', 'label': '标准', 'words': 14, 'lines': 4},
+              {'id': 'advanced', 'label': '进阶', 'words': 28, 'lines': 8},
+            ],
+            'today': {'wordsLearned': 0, 'linesFollowed': 0, 'wordsTarget': 14, 'linesTarget': 4, 'dueReviews': 0},
           };
         case 'GET /api/textbooks':
           body = [
@@ -113,10 +126,10 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     SharedPreferences.setMockInitialValues({'keyu.token': 't'});
-    // 上次学到第 6 步（课外原句），共 7 步
-    savedResume = {'step': 5, 'stepCount': 7, 'correct': 3, 'answered': 4};
+    // 上次学到课外原句。顺序是学、读、选、拆、拼、写、原句、真题，共 8 步
+    savedResume = {'step': 6, 'stepCount': 8, 'correct': 3, 'answered': 4};
 
-    await tester.pumpWidget(KeyuApp(api: Api(client: fakeBackend(), baseUrl: 'http://x'), speech: Speech()));
+    await tester.pumpWidget(KeyuApp(api: Api(client: fakeBackend(), baseUrl: 'http://x'), speech: Speech(), voice: MemoryVoice()));
     await tester.pumpAndSettle();
     await tapText(tester, 'Unit 1');
     await tapText(tester, '开始学习');
@@ -131,7 +144,7 @@ void main() {
 
     // 走一步后进度从 1 重新记起
     await tapText(tester, '记住了，去练习');
-    expect(savedResume, {'step': 1, 'stepCount': 7, 'correct': 0, 'answered': 0});
+    expect(savedResume, {'step': 1, 'stepCount': 8, 'correct': 0, 'answered': 0});
     await tester.pump(const Duration(seconds: 6)); // 等提示条消失
   });
 
@@ -141,7 +154,7 @@ void main() {
     addTearDown(tester.view.reset);
     SharedPreferences.setMockInitialValues({'keyu.token': 't'});
 
-    await tester.pumpWidget(KeyuApp(api: Api(client: fakeBackend(), baseUrl: 'http://x'), speech: Speech()));
+    await tester.pumpWidget(KeyuApp(api: Api(client: fakeBackend(), baseUrl: 'http://x'), speech: Speech(), voice: MemoryVoice()));
     await tester.pumpAndSettle();
     expect(find.text('你好，小明'), findsOneWidget);
 
@@ -152,6 +165,10 @@ void main() {
     // 学
     expect(find.text('hab'), findsOneWidget);
     await tapText(tester, '记住了，去练习');
+
+    // 读：不评分，麦克风可不用，直接继续
+    expect(find.text('跟读这个单词'), findsOneWidget);
+    await tapText(tester, '继续');
 
     // 选：先选错，再看反馈
     await tapText(tester, '爱好');
@@ -201,12 +218,12 @@ void main() {
     expect(find.textContaining('develop habits'), findsOneWidget);
     await tapText(tester, '继续');
 
-    // 每走完一步都保存了进度（7 步，最后一步完成即打卡，不再保存）
-    expect(calls.where((c) => c == 'PUT /api/units/1/groups/0/progress').length, 6);
+    // 每走完一步都保存了进度（8 步，最后一步完成即打卡，不再保存）
+    expect(calls.where((c) => c == 'PUT /api/units/1/groups/0/progress').length, 7);
 
-    // 每一步都上报了埋点：类型、对错与用时
-    expect(events.map((e) => e['kind']), ['learn', 'choose', 'split', 'spell', 'write', 'sentence', 'question']);
-    expect(events.map((e) => e['correct']), [null, false, true, true, true, true, true]);
+    // 每一步都上报了埋点：类型、对错与用时。读不评分
+    expect(events.map((e) => e['kind']), ['learn', 'read', 'choose', 'split', 'spell', 'write', 'sentence', 'question']);
+    expect(events.map((e) => e['correct']), [null, null, false, true, true, true, true, true]);
     expect(events.every((e) => e['wordId'] == 7 && e['durationMs'] is int && e['step'] is int), isTrue);
 
     // 打卡，并解锁本组消消乐
@@ -226,6 +243,7 @@ void main() {
     await tester.pumpWidget(AppScope(
       api: Api(client: fakeBackend(), baseUrl: 'http://x'),
       speech: Speech(),
+      voice: MemoryVoice(),
       child: MaterialApp(home: Scaffold(body: SingleChildScrollView(
         child: TileStep(word: word, mode: TileMode.letters, onDone: (ok) => result = ok),
       ))),

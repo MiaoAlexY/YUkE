@@ -45,7 +45,12 @@ class _ReviewScreenState extends State<ReviewScreen> {
         future: _future,
         builder: (context, snap) {
           if (snap.hasError) {
-            return ErrorRetry(error: snap.error!, onRetry: () => setState(() => _future = AppScope.of(context).api.reviewToday()));
+            return ErrorRetry(error: snap.error!, onRetry: () {
+              final next = AppScope.of(context).api.reviewToday();
+              setState(() {
+                _future = next;
+              });
+            });
           }
           if (!snap.hasData) return const Center(child: CircularProgressIndicator());
           final words = snap.data!;

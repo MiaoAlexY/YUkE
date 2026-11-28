@@ -22,7 +22,7 @@ interface WordRow {
   pos: string | null; meaning: string; syllables: string | null; example_en: string | null;
   example_cn: string | null; image_url: string | null;
 }
-interface User { id: number; nickname: string; accent: 'us' | 'uk' }
+interface User { id: number; nickname: string; accent: 'us' | 'uk'; plan_tier: string }
 
 import { HttpError, intParam } from './errors.ts';
 
@@ -53,7 +53,7 @@ export function buildApp(db: DB, cfg: Config = defaultConfig, now: () => Date = 
   });
 
   // ---------- 鉴权 ----------
-  const userStmt = db.prepare('SELECT id, nickname, accent FROM app_user WHERE token = ?');
+  const userStmt = db.prepare('SELECT id, nickname, accent, plan_tier FROM app_user WHERE token = ?');
   function auth(req: FastifyRequest): User {
     const m = /^Bearer (.+)$/.exec(req.headers.authorization ?? '');
     const user = m ? (userStmt.get(m[1]) as User | undefined) : undefined;
@@ -161,6 +161,38 @@ export function buildApp(db: DB, cfg: Config = defaultConfig, now: () => Date = 
     return { user: { ...user, accent } };
   });
 
+  function planView(user: User) {
+    const tier = cfg.planTiers.find((t) => t.id === user.plan_tier) ?? cfg.planTiers[1];
+    const t = today();
+    const learned = (db.prepare('SELECT learned_at FROM user_word WHERE user_id = ? AND learned_at IS NOT NULL')
+      .all(user.id) as { learned_at: string }[])
+      .filter((r) => localDate(new Date(r.learned_at), cfg.timeZone) === t).length;
+    const lines = db.prepare('SELECT COUNT(*) AS n FROM follow_log WHERE user_id = ? AND date = ?')
+      .get(user.id, t) as { n: number };
+    const due = db.prepare(
+      'SELECT COUNT(*) AS n FROM user_word WHERE user_id = ? AND due_date IS NOT NULL AND due_date <= ?',
+    ).get(user.id, t) as { n: number };
+    return {
+      tier: tier.id,
+      provisional: true,
+      note: '各档每日词数和跟读句数暂定，待产品确认。标准档按默认一组 14 个词；轻松约半组，进阶约两组。学习仍按组进行，一组的词数可能超过轻松档。',
+      tiers: cfg.planTiers,
+      today: {
+        wordsLearned: learned, linesFollowed: lines.n, wordsTarget: tier.words, linesTarget: tier.lines, dueReviews: due.n,
+      },
+    };
+  }
+
+  app.get('/api/plan', async (req) => planView(auth(req)));
+
+  app.patch('/api/plan', async (req) => {
+    const user = auth(req);
+    const tier = String((req.body as { tier?: unknown })?.tier ?? '');
+    if (!cfg.planTiers.some((t) => t.id === tier)) throw new HttpError(400, '难度档只能是 easy、standard 或 advanced');
+    db.prepare('UPDATE app_user SET plan_tier = ? WHERE id = ?').run(tier, user.id);
+    return planView({ ...user, plan_tier: tier });
+  });
+
   // 账号注销：删除该学生的全部数据
   app.delete('/api/me', async (req, reply) => {
     const user = auth(req);
@@ -183,6 +215,39 @@ export function buildApp(db: DB, cfg: Config = defaultConfig, now: () => Date = 
         completedGroups: completedGroups(user.id, u.id).size,
       })),
     }));
+  });
+
+  app.get('/api/units/:unitId/passages', async (req) => {
+    auth(req);
+    const unit = requireUnit(intParam((req.params as { unitId: string }).unitId, 'unitId'));
+    const passages = db.prepare('SELECT id, key, title, note FROM passage WHERE unit_id = ? ORDER BY seq, id')
+      .all(unit.id) as { id: number; key: string; title: string; note: string | null }[];
+    const linesOf = db.prepare('SELECT seq, en, cn FROM passage_line WHERE passage_id = ? ORDER BY seq, id');
+    return {
+      unit: { id: unit.id, seq: unit.seq, title: unit.title },
+      notice: '未获教材授权前，这里只应出现原创示例，不要放入课文原文。',
+      passages: passages.map((p) => ({
+        key: p.key, title: p.title, note: p.note,
+        lines: linesOf.all(p.id) as { seq: number; en: string; cn: string }[],
+      })),
+    };
+  });
+
+  app.post('/api/units/:unitId/follow', async (req) => {
+    const user = auth(req);
+    const unit = requireUnit(intParam((req.params as { unitId: string }).unitId, 'unitId'));
+    const b = (req.body ?? {}) as { key?: unknown; seq?: unknown };
+    const key = String(b.key ?? '');
+    const seq = intParam(b.seq, 'seq');
+    const passage = db.prepare('SELECT id FROM passage WHERE key = ? AND unit_id = ?').get(key, unit.id) as { id: number } | undefined;
+    if (!passage) throw new HttpError(404, '课文不存在');
+    if (!db.prepare('SELECT 1 FROM passage_line WHERE passage_id = ? AND seq = ?').get(passage.id, seq)) {
+      throw new HttpError(404, '句子不存在');
+    }
+    db.prepare(
+      `INSERT OR IGNORE INTO follow_log (user_id, line_key, date, unit_id, created_at) VALUES (?, ?, ?, ?, ?)`,
+    ).run(user.id, `${key}#${seq}`, today(), unit.id, now().toISOString());
+    return { ok: true };
   });
 
   app.get('/api/units/:unitId/groups', async (req) => {

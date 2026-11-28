@@ -16,7 +16,7 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  Future<(Me, List<Textbook>)>? _future;
+  Future<(Me, List<Textbook>, StudyPlan)>? _future;
 
   @override
   void didChangeDependencies() {
@@ -24,14 +24,45 @@ class _HomeScreenState extends State<HomeScreen> {
     _future ??= _load();
   }
 
-  Future<(Me, List<Textbook>)> _load() async {
+  Future<(Me, List<Textbook>, StudyPlan)> _load() async {
     final scope = AppScope.of(context);
     final me = await scope.api.me();
     await scope.speech.setAccent(me.accent);
-    return (me, await scope.api.textbooks());
+    final books = await scope.api.textbooks();
+    final plan = await scope.api.plan();
+    return (me, books, plan);
   }
 
-  void _reload() => setState(() => _future = _load());
+  Future<void> _pickTier(StudyPlan plan) async {
+    final id = await showModalBottomSheet<String>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          const ListTile(title: Text('选择难度档'), subtitle: Text('每日词数和跟读句数暂定，还没最终确定。')),
+          for (final t in plan.tiers)
+            ListTile(
+              title: Text('${t.label} · 每天 ${t.words} 个词、${t.lines} 句跟读'),
+              trailing: plan.tier == t.id ? const Icon(Icons.check) : null,
+              onTap: () => Navigator.pop(ctx, t.id),
+            ),
+        ]),
+      ),
+    );
+    if (!mounted || id == null || id == plan.tier) return;
+    try {
+      await AppScope.of(context).api.setPlan(id);
+      _reload();
+    } catch (e) {
+      if (mounted) showError(context, e);
+    }
+  }
+
+  void _reload() {
+    final next = _load();
+    setState(() {
+      _future = next;
+    });
+  }
 
   Future<void> _open(Widget page) async {
     await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
@@ -97,7 +128,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return FutureBuilder<(Me, List<Textbook>)>(
+    return FutureBuilder<(Me, List<Textbook>, StudyPlan)>(
       future: _future,
       builder: (context, snap) {
         if (snap.hasError) {
@@ -108,8 +139,14 @@ class _HomeScreenState extends State<HomeScreen> {
           return Scaffold(body: ErrorRetry(error: err!, onRetry: _reload));
         }
         if (!snap.hasData) return const Scaffold(body: Center(child: CircularProgressIndicator()));
-        final (me, books) = snap.data!;
-        final stats = _Stats(me: me, onReview: () => _open(const ReviewScreen()), onWrong: () => _open(const WrongBookScreen()));
+        final (me, books, plan) = snap.data!;
+        final stats = _Stats(
+          me: me,
+          plan: plan,
+          onReview: () => _open(const ReviewScreen()),
+          onWrong: () => _open(const WrongBookScreen()),
+          onTier: () => _pickTier(plan),
+        );
         final units = _UnitList(books: books, onOpen: (u) => _open(UnitScreen(unitId: u.id, title: u.title)));
         return Scaffold(
           appBar: AppBar(
@@ -136,9 +173,10 @@ class _HomeScreenState extends State<HomeScreen> {
 }
 
 class _Stats extends StatelessWidget {
-  const _Stats({required this.me, required this.onReview, required this.onWrong});
+  const _Stats({required this.me, required this.plan, required this.onReview, required this.onWrong, required this.onTier});
   final Me me;
-  final VoidCallback onReview, onWrong;
+  final StudyPlan plan;
+  final VoidCallback onReview, onWrong, onTier;
 
   @override
   Widget build(BuildContext context) {
@@ -158,6 +196,21 @@ class _Stats extends StatelessWidget {
                 Text('已学 ${me.learnedWords} 个词', style: text.bodyMedium),
               ]),
             ),
+          ]),
+        ),
+      ),
+      Card(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Text('今日计划 · ${plan.label}', style: text.titleLarge),
+            const SizedBox(height: 8),
+            Text('单词 ${plan.wordsLearned}/${plan.wordsTarget} · 跟读 ${plan.linesFollowed}/${plan.linesTarget}'),
+            if (plan.dueReviews > 0) Text('另外有 ${plan.dueReviews} 个词到了复习时间'),
+            const SizedBox(height: 8),
+            Text(plan.note, style: text.bodySmall),
+            const SizedBox(height: 8),
+            OutlinedButton(onPressed: onTier, child: const Text('调整难度')),
           ]),
         ),
       ),

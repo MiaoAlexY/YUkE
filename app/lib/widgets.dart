@@ -6,16 +6,18 @@ import 'package:material_ui/material_ui.dart';
 
 import 'api.dart';
 import 'speech.dart';
+import 'voice.dart';
 
 class AppScope extends InheritedWidget {
-  const AppScope({super.key, required this.api, required this.speech, required super.child});
+  const AppScope({super.key, required this.api, required this.speech, required this.voice, required super.child});
   final Api api;
   final Speech speech;
+  final Voice voice;
 
   static AppScope of(BuildContext context) => context.dependOnInheritedWidgetOfExactType<AppScope>()!;
 
   @override
-  bool updateShouldNotify(AppScope oldWidget) => api != oldWidget.api || speech != oldWidget.speech;
+  bool updateShouldNotify(AppScope oldWidget) => api != oldWidget.api || speech != oldWidget.speech || voice != oldWidget.voice;
 }
 
 /// 平板上限制内容宽度并居中，手机上铺满

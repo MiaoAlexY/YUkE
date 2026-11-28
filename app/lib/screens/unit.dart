@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../models.dart';
 import '../widgets.dart';
 import 'match.dart';
+import 'passage.dart';
 import 'study.dart';
 import 'wordlist.dart';
 
@@ -25,7 +26,12 @@ class _UnitScreenState extends State<UnitScreen> {
     _future ??= AppScope.of(context).api.groups(widget.unitId);
   }
 
-  void _reload() => setState(() => _future = AppScope.of(context).api.groups(widget.unitId));
+  void _reload() {
+    final next = AppScope.of(context).api.groups(widget.unitId);
+    setState(() {
+      _future = next;
+    });
+  }
 
   Future<void> _study(GroupInfo g) async {
     await Navigator.of(context).push(MaterialPageRoute<void>(
@@ -47,6 +53,9 @@ class _UnitScreenState extends State<UnitScreen> {
       appBar: AppBar(
         title: Text(widget.title),
         actions: [
+          TextButton(onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
+            builder: (_) => PassageScreen(unitId: widget.unitId, title: widget.title),
+          )), child: const Text('课文')),
           TextButton(onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
             builder: (_) => WordListScreen(unitId: widget.unitId),
           )), child: const Text('词表')),

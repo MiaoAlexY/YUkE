@@ -21,6 +21,14 @@ export interface QuestionInput {
   analysis?: string;
 }
 
+export interface PassageInput {
+  key: string;
+  title: string;
+  /** 须写明是否原创示例。未获教材授权前不要放入课文原文 */
+  note?: string;
+  lines: { en: string; cn: string }[];
+}
+
 export interface WordInput {
   key: string;
   headword: string;
@@ -37,7 +45,7 @@ export interface WordInput {
 
 export interface ContentFile {
   textbook: { code: string; name: string };
-  units: { seq: number; title: string; words: WordInput[] }[];
+  units: { seq: number; title: string; words: WordInput[]; passages?: PassageInput[] }[];
 }
 
 /** 校验内容文件，返回全部问题（空数组 = 通过），相当于导入校验报告 */
@@ -81,6 +89,15 @@ export function validateContent(c: ContentFile): string[] {
         }
       }
     }
+    for (const p of u.passages ?? []) {
+      const pw = `${uw} 课文 ${p.title || p.key || ''}`.trim();
+      seen(p.key, pw);
+      if (!p.title) errors.push(`${pw}：缺少标题`);
+      if (!p.lines?.length) errors.push(`${pw}：至少要有一句`);
+      for (const [i, line] of (p.lines ?? []).entries()) {
+        if (!line?.en?.trim() || !line?.cn?.trim()) errors.push(`${pw} 第 ${i + 1} 句：英文和中文都要填`);
+      }
+    }
   }
   return errors;
 }
@@ -90,6 +107,7 @@ export interface ImportStats {
   words: number;
   sentences: number;
   questions: number;
+  passages: number;
 }
 
 export function importContent(db: DB, c: ContentFile): ImportStats {
@@ -131,7 +149,14 @@ export function importContent(db: DB, c: ContentFile): ImportStats {
          options = excluded.options, answer = excluded.answer, analysis = excluded.analysis`,
     );
 
-    const stats: ImportStats = { units: 0, words: 0, sentences: 0, questions: 0 };
+    const upPassage = db.prepare(
+      `INSERT INTO passage (key, unit_id, seq, title, note) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(key) DO UPDATE SET unit_id = excluded.unit_id, seq = excluded.seq, title = excluded.title, note = excluded.note
+       RETURNING id`,
+    );
+    const clearLines = db.prepare('DELETE FROM passage_line WHERE passage_id = ?');
+    const upLine = db.prepare('INSERT INTO passage_line (passage_id, seq, en, cn) VALUES (?, ?, ?, ?)');
+    const stats: ImportStats = { units: 0, words: 0, sentences: 0, questions: 0, passages: 0 };
     for (const u of c.units) {
       const unit = upUnit.get(tb.id, u.seq, u.title) as { id: number };
       stats.units++;
@@ -151,6 +176,12 @@ export function importContent(db: DB, c: ContentFile): ImportStats {
           stats.questions++;
         }
       });
+      (u.passages ?? []).forEach((p, i) => {
+        const passage = upPassage.get(p.key, unit.id, i + 1, p.title, p.note ?? null) as { id: number };
+        clearLines.run(passage.id);
+        p.lines.forEach((line, n) => upLine.run(passage.id, n + 1, line.en, line.cn));
+        stats.passages++;
+      });
     }
     return stats;
   });
@@ -167,11 +198,19 @@ export function exportContent(db: DB, code: string): ContentFile | null {
   const wordsOf = db.prepare('SELECT * FROM word WHERE unit_id = ? ORDER BY seq');
   const sentencesOf = db.prepare('SELECT * FROM sentence WHERE word_id = ? ORDER BY id');
   const questionsOf = db.prepare('SELECT * FROM question WHERE word_id = ? ORDER BY id');
+  const passagesOf = db.prepare('SELECT * FROM passage WHERE unit_id = ? ORDER BY seq, id');
+  const linesOf = db.prepare('SELECT en, cn FROM passage_line WHERE passage_id = ? ORDER BY seq, id');
   return {
     textbook: { code: tb.code, name: tb.name },
-    units: units.map((u) => ({
+    units: units.map((u) => {
+      const passages = (passagesOf.all(u.id) as Record<string, string | number | null>[]).map((p) => ({
+        key: String(p.key), title: String(p.title), note: opt(p.note as string | null),
+        lines: (linesOf.all(p.id) as { en: string; cn: string }[]).map((l) => ({ en: l.en, cn: l.cn })),
+      }));
+      return {
       seq: u.seq,
       title: u.title,
+      ...(passages.length ? { passages } : {}),
       words: (wordsOf.all(u.id) as Record<string, string | number | null>[]).map((w) => ({
         key: String(w.key), headword: String(w.headword), phonetic: opt(w.phonetic as string | null),
         pos: opt(w.pos as string | null), meaning: String(w.meaning), syllables: opt(w.syllables as string | null),
@@ -188,6 +227,7 @@ export function exportContent(db: DB, code: string): ContentFile | null {
           analysis: opt(q.analysis),
         })),
       })),
-    })),
+      };
+    }),
   };
 }

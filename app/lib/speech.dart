@@ -33,4 +33,14 @@ class Speech {
       // 设备不支持 TTS 时静默降级，不影响学习流程
     }
   }
+
+  /// 说完再返回，给课文自动播放用。插件不可用时立刻返回。
+  Future<void> speakAndWait(String text) async {
+    try {
+      await _prepare();
+      await _tts.awaitSpeakCompletion(true);
+      await _tts.stop();
+      await _tts.speak(text);
+    } catch (_) {}
+  }
 }

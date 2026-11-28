@@ -136,7 +136,12 @@ class _MatchScreenState extends State<MatchScreen> {
         future: _future,
         builder: (context, snap) {
           if (snap.hasError) {
-            return ErrorRetry(error: snap.error!, onRetry: () => setState(() => _future = _load()));
+            return ErrorRetry(error: snap.error!, onRetry: () {
+              final next = _load();
+              setState(() {
+                _future = next;
+              });
+            });
           }
           if (!snap.hasData) return const Center(child: CircularProgressIndicator());
           if (_words.isEmpty) return const Center(child: Text('本组没有单词'));

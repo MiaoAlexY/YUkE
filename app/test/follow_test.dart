@@ -1,0 +1,191 @@
+// 逐词跟读、课文遮盖跟读、学习计划难度档。
+
+import 'dart:convert';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:keyu_app/api.dart';
+import 'package:keyu_app/main.dart';
+import 'package:keyu_app/screens/follow.dart';
+import 'package:keyu_app/screens/passage.dart';
+import 'package:keyu_app/speech.dart';
+import 'package:keyu_app/voice.dart';
+import 'package:keyu_app/widgets.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+String _tier = 'standard';
+final _followed = <int>[];
+
+Map<String, Object?> _planBody() {
+  final targets = {'easy': [7, 2], 'standard': [14, 4], 'advanced': [28, 8]};
+  final pair = targets[_tier]!;
+  return {
+    'tier': _tier,
+    'provisional': true,
+    'note': '各档数字暂定',
+    'tiers': [
+      {'id': 'easy', 'label': '轻松', 'words': 7, 'lines': 2},
+      {'id': 'standard', 'label': '标准', 'words': 14, 'lines': 4},
+      {'id': 'advanced', 'label': '进阶', 'words': 28, 'lines': 8},
+    ],
+    'today': {
+      'wordsLearned': 0, 'linesFollowed': _followed.toSet().length,
+      'wordsTarget': pair[0], 'linesTarget': pair[1], 'dueReviews': 0,
+    },
+  };
+}
+
+http.Client _backend() => MockClient((req) async {
+      final path = '${req.method} ${req.url.path}';
+      Object? body;
+      switch (path) {
+        case 'GET /api/me':
+          body = {
+            'user': {'id': 1, 'nickname': '小明', 'accent': 'us'},
+            'stats': {'streak': 0, 'checkedInToday': false, 'learnedWords': 0, 'dueReviews': 0, 'wrongQuestions': 0},
+          };
+        case 'GET /api/textbooks':
+          body = [
+            {'id': 1, 'code': 's', 'name': '示例词书', 'units': [
+              {'id': 1, 'seq': 1, 'title': 'Unit 1', 'wordCount': 1, 'groupCount': 1, 'completedGroups': 0},
+            ]},
+          ];
+        case 'GET /api/plan':
+          body = _planBody();
+        case 'PATCH /api/plan':
+          _tier = (jsonDecode(req.body) as Map)['tier'] as String;
+          body = _planBody();
+        case 'GET /api/units/1/groups':
+          body = {
+            'unit': {'id': 1, 'seq': 1, 'title': 'Unit 1'},
+            'groups': [{'index': 0, 'size': 1, 'completed': false, 'unlocked': true, 'preview': ['habit']}],
+          };
+        case 'GET /api/units/1/passages':
+          body = {
+            'unit': {'id': 1, 'seq': 1, 'title': 'Unit 1'},
+            'notice': '未获教材授权前，这里只应出现原创示例，不要放入课文原文。',
+            'passages': [
+              {
+                'key': 'sample-u1-demo',
+                'title': '示例短文：怎么记住一个词',
+                'note': '原创示例，非教材原文。',
+                'lines': [
+                  {'seq': 1, 'en': 'Hear it, then say it.', 'cn': '先听，再说。'},
+                  {'seq': 2, 'en': 'Short practice helps.', 'cn': '短练有用。'},
+                ],
+              },
+            ],
+          };
+        case 'POST /api/units/1/follow':
+          _followed.add((jsonDecode(req.body) as Map)['seq'] as int);
+          body = {'ok': true};
+        default:
+          return http.Response(jsonEncode({'error': 'not found $path'}), 404);
+      }
+      return http.Response(jsonEncode(body), 200, headers: {'content-type': 'application/json; charset=utf-8'});
+    });
+
+Widget _box(Widget home, Voice voice) => AppScope(
+      api: Api(client: _backend(), baseUrl: 'http://x'),
+      speech: Speech(),
+      voice: voice,
+      child: MaterialApp(home: Scaffold(body: SingleChildScrollView(child: home))),
+    );
+
+void main() {
+  setUp(() {
+    _tier = 'standard';
+    _followed.clear();
+  });
+
+  testWidgets('跟读可以录音并回放，不评分', (tester) async {
+    tester.view.physicalSize = const Size(1200, 2000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final voice = MemoryVoice();
+    var continued = false;
+    await tester.pumpWidget(_box(ReadStep(word: 'habit', onDone: () => continued = true), voice));
+    await tester.pumpAndSettle();
+    expect(find.text('跟读这个单词'), findsOneWidget);
+    expect(find.textContaining('不评分'), findsOneWidget);
+
+    await tester.tap(find.text('开始录音'));
+    await tester.pump();
+    expect(voice.recording, isTrue);
+    await tester.tap(find.text('停止录音'));
+    await tester.pumpAndSettle();
+    expect(voice.recording, isFalse);
+    await tester.tap(find.text('听我的发音'));
+    await tester.pumpAndSettle();
+    expect(voice.lastPlayed, 'mem-1');
+    await tester.tap(find.text('继续'));
+    await tester.pump();
+    expect(continued, isTrue);
+  });
+
+  testWidgets('麦克风不可用时仍可继续', (tester) async {
+    tester.view.physicalSize = const Size(1200, 2000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    var continued = false;
+    await tester.pumpWidget(_box(ReadStep(word: 'habit', onDone: () => continued = true), MemoryVoice(allow: false)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('开始录音'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('麦克风不可用'), findsOneWidget);
+    await tester.tap(find.text('继续'));
+    await tester.pump();
+    expect(continued, isTrue);
+  });
+
+  testWidgets('课文可遮盖中文，并逐句跟读', (tester) async {
+    tester.view.physicalSize = const Size(1200, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(AppScope(
+      api: Api(client: _backend(), baseUrl: 'http://x'),
+      speech: Speech(),
+      voice: MemoryVoice(),
+      child: const MaterialApp(home: PassageScreen(unitId: 1, title: 'Unit 1')),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('原创示例'), findsWidgets);
+    expect(find.text('Hear it, then say it.'), findsOneWidget);
+    expect(find.text('先听，再说。'), findsOneWidget);
+
+    await tester.tap(find.text('遮中文'));
+    await tester.pumpAndSettle();
+    expect(find.text('先听，再说。'), findsNothing);
+    expect(find.textContaining('中文已遮盖'), findsOneWidget);
+
+    await tester.tap(find.text('读完这句'));
+    await tester.pumpAndSettle();
+    expect(_followed, [1]);
+    expect(find.text('Short practice helps.'), findsOneWidget);
+    await tester.tap(find.text('读完这篇'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('都跟过了'), findsOneWidget);
+    expect(_followed, [1, 2]);
+  });
+
+  testWidgets('首页可以切换暂定的难度档', (tester) async {
+    tester.view.physicalSize = const Size(1200, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    SharedPreferences.setMockInitialValues({'keyu.token': 't'});
+    await tester.pumpWidget(KeyuApp(api: Api(client: _backend(), baseUrl: 'http://x'), speech: Speech(), voice: MemoryVoice()));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('单词 0/14'), findsOneWidget);
+    expect(find.textContaining('跟读 0/4'), findsOneWidget);
+    await tester.tap(find.text('调整难度'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('还没最终确定'), findsOneWidget);
+    await tester.tap(find.textContaining('轻松 · 每天'));
+    await tester.pumpAndSettle();
+    expect(_tier, 'easy');
+    expect(find.textContaining('单词 0/7'), findsOneWidget);
+    expect(find.textContaining('跟读 0/2'), findsOneWidget);
+  });
+}

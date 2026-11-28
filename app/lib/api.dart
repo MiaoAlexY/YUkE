@@ -108,6 +108,17 @@ class Api {
         'durationMs': durationMs, 'cleared': cleared,
       });
 
+  Future<StudyPlan> plan() async => StudyPlan.fromJson(await _send('GET', '/api/plan') as Map<String, dynamic>);
+
+  Future<StudyPlan> setPlan(String tier) async =>
+      StudyPlan.fromJson(await _send('PATCH', '/api/plan', {'tier': tier}) as Map<String, dynamic>);
+
+  Future<PassageSet> passages(int unitId) async =>
+      PassageSet.fromJson(await _send('GET', '/api/units/$unitId/passages') as Map<String, dynamic>);
+
+  Future<void> markFollow(int unitId, String key, int seq) =>
+      _send('POST', '/api/units/$unitId/follow', {'key': key, 'seq': seq});
+
   /// 保存学到一半的进度。失败只返回 false，不打断学习
   Future<bool> saveProgress(int unitId, int index,
       {required int step, required int stepCount, required int correct, required int answered}) async {

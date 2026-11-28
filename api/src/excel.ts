@@ -8,13 +8,14 @@
 // 编号列可留空，留空时按顺序自动生成；已有学生使用后，建议保留编号不要改，否则进度和错题可能对不上。
 
 import ExcelJS from 'exceljs';
-import type { ContentFile, QuestionInput, SentenceInput, WordInput } from './content.ts';
+import type { ContentFile, PassageInput, QuestionInput, SentenceInput, WordInput } from './content.ts';
 
 const SHEETS = {
   textbook: { name: '教材', columns: ['代码', '名称'] },
   words: { name: '单词', columns: ['单元序号', '单元名称', '词条编号', '单词', '音标', '词性', '释义', '音节', '例句', '例句翻译', '图片'] },
   sentences: { name: '课外原句', columns: ['单元序号', '单词', '原句编号', '原句', '翻译', 'AI讲解', '审核状态'] },
   questions: { name: '真题', columns: ['单元序号', '单词', '题目编号', '题型', '题干', '选项A', '选项B', '选项C', '选项D', '答案', '解析'] },
+  passages: { name: '课文', columns: ['单元序号', '课文编号', '课文标题', '说明', '句序', '英文', '中文'] },
 } as const;
 
 const NOTES: Record<string, string> = {
@@ -26,6 +27,9 @@ const NOTES: Record<string, string> = {
   '答案': '选择题填 A–D 或选项原文；拼写题填单词',
   '单词': '与「单词」表中同一单元的单词一致',
   '图片': '图片网址，须原创或已授权',
+  '说明': '未获教材授权前只填原创示例，并在这里写明「原创示例，非教材原文」',
+  '英文': '一句一行。不要粘贴未授权的课文原文',
+  '中文': '这一句的中文，供对照和遮盖',
 };
 
 // ---------- 导出 ----------
@@ -51,7 +55,11 @@ export async function contentToXlsx(c: ContentFile): Promise<Buffer> {
   const ws = sheet(SHEETS.words, [9, 24, 22, 16, 18, 8, 18, 16, 40, 30, 30]);
   const ss = sheet(SHEETS.sentences, [9, 16, 24, 50, 36, 60, 10]);
   const qs = sheet(SHEETS.questions, [9, 16, 24, 8, 50, 14, 14, 14, 14, 10, 40]);
+  const ps = sheet(SHEETS.passages, [9, 24, 28, 36, 8, 56, 36]);
   for (const u of c.units) {
+    for (const p of u.passages ?? []) {
+      p.lines.forEach((line, n) => ps.addRow([u.seq, p.key, p.title, n === 0 ? p.note : undefined, n + 1, line.en, line.cn]));
+    }
     for (const w of u.words) {
       ws.addRow([u.seq, u.title, w.key, w.headword, w.phonetic, w.pos, w.meaning, w.syllables, w.exampleEn, w.exampleCn, w.image]);
       for (const s of w.sentences ?? []) {
@@ -66,7 +74,7 @@ export async function contentToXlsx(c: ContentFile): Promise<Buffer> {
       }
     }
   }
-  for (const s of [ss, qs, ws]) s.eachRow((row) => (row.alignment = { wrapText: true, vertical: 'top' }));
+  for (const s of [ss, qs, ws, ps]) s.eachRow((row) => (row.alignment = { wrapText: true, vertical: 'top' }));
   return Buffer.from(await wb.xlsx.writeBuffer());
 }
 
@@ -223,9 +231,49 @@ export async function xlsxToContent(buf: Buffer): Promise<XlsxParseResult> {
 
   if (units.size === 0 && !errors.some((e) => e.includes('「单词」'))) errors.push('「单词」表没有内容');
 
+  // 课文：一句一行。没有这张表时跳过（旧模板仍可导入）
+  const passageDraft = new Map<number, PassageInput[]>();
+  const passageByKey = new Map<string, PassageInput>();
+  for (const r of readSheet(wb, SHEETS.passages, errors, false)) {
+    const where = `「课文」第 ${r.line} 行`;
+    const seq = Number(r.get('单元序号'));
+    if (!units.has(seq)) {
+      errors.push(`${where}：单元 ${r.get('单元序号')} 在「单词」表中不存在`);
+      continue;
+    }
+    const title = r.get('课文标题');
+    const key = r.get('课文编号') || `${code}-u${seq}-p${(passageDraft.get(seq)?.length ?? 0) + 1}`;
+    let passage = passageByKey.get(key);
+    if (!passage) {
+      passage = { key, title, note: r.get('说明') || undefined, lines: [] };
+      passageByKey.set(key, passage);
+      const list = passageDraft.get(seq) ?? [];
+      list.push(passage);
+      passageDraft.set(seq, list);
+    } else if (title && title !== passage.title) {
+      errors.push(`${where}：课文 ${key} 的标题与前面不一致`);
+    }
+    const en = r.get('英文');
+    const cn = r.get('中文');
+    if (!passage.title) errors.push(`${where}：缺少课文标题`);
+    if (!en || !cn) errors.push(`${where}：英文和中文都要填`);
+    const n = Number(r.get('句序'));
+    passage.lines.push({ en, cn, seq: Number.isInteger(n) && n > 0 ? n : passage.lines.length + 1 } as PassageInput['lines'][number] & { seq: number });
+  }
+  for (const list of passageDraft.values()) {
+    for (const p of list) {
+      const lines = p.lines as (PassageInput['lines'][number] & { seq: number })[];
+      lines.sort((a, b) => a.seq - b.seq);
+      p.lines = lines.map(({ en, cn }) => ({ en, cn }));
+    }
+  }
+
   const content: ContentFile = {
     textbook: { code, name },
-    units: [...units.entries()].sort(([a], [b]) => a - b).map(([seq, u]) => ({ seq, title: u.title, words: u.words })),
+    units: [...units.entries()].sort(([a], [b]) => a - b).map(([seq, u]) => ({
+      seq, title: u.title, words: u.words,
+      ...(passageDraft.get(seq)?.length ? { passages: passageDraft.get(seq) } : {}),
+    })),
   };
   return { content, errors };
 }
