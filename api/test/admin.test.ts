@@ -103,10 +103,18 @@ test('管理接口：上传 Excel 先校验再导入，可导出', async () => {
   const dry = (await upload('/api/admin/import?dryRun=1', file)).json();
   assert.equal(dry.ok, true);
   assert.equal(dry.imported, false);
+  assert.equal(dry.needsConfirm, true);
+  assert.match(dry.message, /下架 0 个旧词、新增 20 个新词/);
+  assert.match(dry.message, /请确认是否继续/);
   assert.equal(dry.summary.words, 20);
   assert.equal((db.prepare('SELECT COUNT(*) AS n FROM word').get() as { n: number }).n, 0, '校验不写库');
 
-  const real = (await upload('/api/admin/import', file)).json();
+  const held = (await upload('/api/admin/import', file)).json();
+  assert.equal(held.imported, false);
+  assert.equal(held.needsConfirm, true);
+  assert.equal((db.prepare('SELECT COUNT(*) AS n FROM word').get() as { n: number }).n, 0, '未确认不写库');
+
+  const real = (await upload('/api/admin/import?confirm=1', file)).json();
   assert.equal(real.imported, true);
   assert.equal((db.prepare('SELECT COUNT(*) AS n FROM word').get() as { n: number }).n, 20);
 

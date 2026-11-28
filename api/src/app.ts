@@ -63,7 +63,7 @@ export function buildApp(db: DB, cfg: Config = defaultConfig, now: () => Date = 
 
   // ---------- 内容查询 ----------
   const unitWords = (unitId: number) =>
-    db.prepare('SELECT * FROM word WHERE unit_id = ? ORDER BY seq').all(unitId) as unknown as WordRow[];
+    db.prepare('SELECT * FROM word WHERE unit_id = ? AND archived = 0 ORDER BY seq').all(unitId) as unknown as WordRow[];
 
   function requireUnit(unitId: number) {
     const unit = db.prepare('SELECT id, seq, title, textbook_id FROM unit WHERE id = ?').get(unitId) as
@@ -118,7 +118,7 @@ export function buildApp(db: DB, cfg: Config = defaultConfig, now: () => Date = 
     if (wordIds.length === 0) return [];
     const rows = db.prepare(
       `SELECT id, word_id, text, translation, explanation, explanation_status FROM sentence
-       WHERE word_id IN (${wordIds.map(() => '?').join(',')}) ORDER BY id`,
+       WHERE archived = 0 AND word_id IN (${wordIds.map(() => '?').join(',')}) ORDER BY id`,
     ).all(...wordIds) as { id: number; word_id: number; text: string; translation: string | null;
       explanation: string | null; explanation_status: string }[];
     return rows.map((s) => ({
@@ -132,7 +132,7 @@ export function buildApp(db: DB, cfg: Config = defaultConfig, now: () => Date = 
     if (wordIds.length === 0) return [];
     const rows = db.prepare(
       `SELECT id, word_id, type, stem, options FROM question
-       WHERE word_id IN (${wordIds.map(() => '?').join(',')}) ORDER BY id`,
+       WHERE archived = 0 AND word_id IN (${wordIds.map(() => '?').join(',')}) ORDER BY id`,
     ).all(...wordIds) as { id: number; word_id: number; type: string; stem: string; options: string | null }[];
     // 不下发答案，由服务端判定并记录错题
     return rows.map((q) => ({ id: q.id, wordId: q.word_id, type: q.type, stem: q.stem,
@@ -157,12 +157,16 @@ export function buildApp(db: DB, cfg: Config = defaultConfig, now: () => Date = 
       .map((r) => r.date);
     const t = today();
     const counts = db.prepare(
-      `SELECT COUNT(learned_at) AS learned,
-              SUM(CASE WHEN due_date IS NOT NULL AND due_date <= ? THEN 1 ELSE 0 END) AS due
-       FROM user_word WHERE user_id = ?`,
+      `SELECT COUNT(uw.learned_at) AS learned,
+              SUM(CASE WHEN uw.due_date IS NOT NULL AND uw.due_date <= ? THEN 1 ELSE 0 END) AS due
+       FROM user_word uw JOIN word w ON w.id = uw.word_id
+       WHERE uw.user_id = ? AND w.archived = 0`,
     ).get(t, user.id) as { learned: number; due: number | null };
-    const wrong = db.prepare('SELECT COUNT(*) AS n FROM wrong_question WHERE user_id = ? AND resolved = 0')
-      .get(user.id) as { n: number };
+    const wrong = db.prepare(
+      `SELECT COUNT(*) AS n FROM wrong_question wq
+       JOIN question q ON q.id = wq.question_id JOIN word w ON w.id = q.word_id
+       WHERE wq.user_id = ? AND wq.resolved = 0 AND q.archived = 0 AND w.archived = 0`,
+    ).get(user.id) as { n: number };
     return {
       user,
       stats: { streak: streak(dates, t), checkedInToday: dates.includes(t), learnedWords: counts.learned,
@@ -181,13 +185,16 @@ export function buildApp(db: DB, cfg: Config = defaultConfig, now: () => Date = 
   function planView(user: User) {
     const tier = cfg.planTiers.find((t) => t.id === user.plan_tier) ?? cfg.planTiers[1];
     const t = today();
-    const learned = (db.prepare('SELECT learned_at FROM user_word WHERE user_id = ? AND learned_at IS NOT NULL')
-      .all(user.id) as { learned_at: string }[])
+    const learned = (db.prepare(
+      `SELECT uw.learned_at AS learned_at FROM user_word uw JOIN word w ON w.id = uw.word_id
+       WHERE uw.user_id = ? AND uw.learned_at IS NOT NULL AND w.archived = 0`,
+    ).all(user.id) as { learned_at: string }[])
       .filter((r) => localDate(new Date(r.learned_at), cfg.timeZone) === t).length;
     const lines = db.prepare('SELECT COUNT(*) AS n FROM follow_log WHERE user_id = ? AND date = ?')
       .get(user.id, t) as { n: number };
     const due = db.prepare(
-      'SELECT COUNT(*) AS n FROM user_word WHERE user_id = ? AND due_date IS NOT NULL AND due_date <= ?',
+      `SELECT COUNT(*) AS n FROM user_word uw JOIN word w ON w.id = uw.word_id
+       WHERE uw.user_id = ? AND w.archived = 0 AND uw.due_date IS NOT NULL AND uw.due_date <= ?`,
     ).get(user.id, t) as { n: number };
     return {
       tier: tier.id,
@@ -225,7 +232,8 @@ export function buildApp(db: DB, cfg: Config = defaultConfig, now: () => Date = 
       ...b,
       units: (db.prepare(
         `SELECT u.id, u.seq, u.title, COUNT(w.id) AS wordCount FROM unit u
-         LEFT JOIN word w ON w.unit_id = u.id WHERE u.textbook_id = ? GROUP BY u.id ORDER BY u.seq`,
+         LEFT JOIN word w ON w.unit_id = u.id AND w.archived = 0
+         WHERE u.textbook_id = ? GROUP BY u.id ORDER BY u.seq`,
       ).all(b.id) as { id: number; seq: number; title: string; wordCount: number }[]).map((u) => ({
         ...u,
         groupCount: groupSizes(u.wordCount, cfg.groupSize, cfg.groupMode).length,
@@ -237,7 +245,7 @@ export function buildApp(db: DB, cfg: Config = defaultConfig, now: () => Date = 
   app.get('/api/units/:unitId/passages', async (req) => {
     auth(req);
     const unit = requireUnit(intParam((req.params as { unitId: string }).unitId, 'unitId'));
-    const passages = db.prepare('SELECT id, key, title, note FROM passage WHERE unit_id = ? ORDER BY seq, id')
+    const passages = db.prepare('SELECT id, key, title, note FROM passage WHERE unit_id = ? AND archived = 0 ORDER BY seq, id')
       .all(unit.id) as { id: number; key: string; title: string; note: string | null }[];
     const linesOf = db.prepare('SELECT seq, en, cn FROM passage_line WHERE passage_id = ? ORDER BY seq, id');
     return {
@@ -262,19 +270,20 @@ export function buildApp(db: DB, cfg: Config = defaultConfig, now: () => Date = 
     if (index >= sizes.length) throw new HttpError(404, '分组不存在');
     if (!completedGroups(user.id, unit.id).has(index)) throw new HttpError(403, '请先学完这一组');
     const [s, e] = groupRange(sizes, index);
-    const passages = db.prepare('SELECT id, key, title, note FROM passage WHERE unit_id = ? ORDER BY seq, id')
+    const passages = db.prepare('SELECT id, key, title, note FROM passage WHERE unit_id = ? AND archived = 0 ORDER BY seq, id')
       .all(unit.id) as { id: number; key: string; title: string; note: string | null }[];
     const linesOf = db.prepare('SELECT seq, en, cn FROM passage_line WHERE passage_id = ? ORDER BY seq, id');
-    const marksOf = db.prepare(
+    const groupIds = words.slice(s, e).map((w) => w.id);
+    const marksOf = groupIds.length === 0 ? null : db.prepare(
       `SELECT pm.line_seq AS lineSeq, pm.start_at AS startAt, pm.form, w.id AS wordId, w.headword, w.meaning
        FROM passage_mark pm JOIN word w ON w.id = pm.word_id
-       WHERE pm.passage_id = ? AND w.seq BETWEEN ? AND ?
+       WHERE pm.passage_id = ? AND w.archived = 0 AND w.id IN (${groupIds.map(() => '?').join(',')})
        ORDER BY pm.line_seq, pm.start_at`,
     );
     const out = [];
     for (const passage of passages) {
       const lines = linesOf.all(passage.id) as { seq: number; en: string; cn: string }[];
-      const marks = marksOf.all(passage.id, s + 1, e) as {
+      const marks = (marksOf ? marksOf.all(passage.id, ...groupIds) : []) as {
         lineSeq: number; startAt: number; form: string; wordId: number; headword: string; meaning: string;
       }[];
       if (marks.length === 0) continue;
@@ -308,7 +317,7 @@ export function buildApp(db: DB, cfg: Config = defaultConfig, now: () => Date = 
     const b = (req.body ?? {}) as { key?: unknown; seq?: unknown };
     const key = String(b.key ?? '');
     const seq = intParam(b.seq, 'seq');
-    const passage = db.prepare('SELECT id FROM passage WHERE key = ? AND unit_id = ?').get(key, unit.id) as { id: number } | undefined;
+    const passage = db.prepare('SELECT id FROM passage WHERE key = ? AND unit_id = ? AND archived = 0').get(key, unit.id) as { id: number } | undefined;
     if (!passage) throw new HttpError(404, '课文不存在');
     if (!db.prepare('SELECT 1 FROM passage_line WHERE passage_id = ? AND seq = ?').get(passage.id, seq)) {
       throw new HttpError(404, '句子不存在');
@@ -467,7 +476,7 @@ export function buildApp(db: DB, cfg: Config = defaultConfig, now: () => Date = 
     if (b.correct != null && typeof b.correct !== 'boolean') throw new HttpError(400, 'correct 须为布尔值');
     const wordId = b.wordId == null ? null : intParam(b.wordId, 'wordId');
     requireUnit(unitId);
-    if (wordId != null && !db.prepare('SELECT 1 FROM word WHERE id = ?').get(wordId)) throw new HttpError(400, '单词不存在');
+    if (wordId != null && !db.prepare('SELECT 1 FROM word WHERE id = ? AND archived = 0').get(wordId)) throw new HttpError(400, '单词不存在');
     db.prepare(
       `INSERT INTO study_event (user_id, unit_id, group_index, step, kind, word_id, correct, duration_ms, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -480,7 +489,7 @@ export function buildApp(db: DB, cfg: Config = defaultConfig, now: () => Date = 
   app.post('/api/words/:wordId/mistake', async (req) => {
     const user = auth(req);
     const wordId = intParam((req.params as { wordId: string }).wordId, 'wordId');
-    if (!db.prepare('SELECT 1 FROM word WHERE id = ?').get(wordId)) throw new HttpError(404, '单词不存在');
+    if (!db.prepare('SELECT 1 FROM word WHERE id = ? AND archived = 0').get(wordId)) throw new HttpError(404, '单词不存在');
     db.prepare(
       `INSERT INTO user_word (user_id, word_id, wrong_count) VALUES (?, ?, 1)
        ON CONFLICT(user_id, word_id) DO UPDATE SET wrong_count = wrong_count + 1`,
@@ -494,7 +503,8 @@ export function buildApp(db: DB, cfg: Config = defaultConfig, now: () => Date = 
     const input = String((req.body as { answer?: unknown })?.answer ?? '');
     const q = db.prepare(
       `SELECT q.id, q.type, q.answer, q.analysis, w.id AS word_id, w.unit_id
-       FROM question q JOIN word w ON w.id = q.word_id WHERE q.id = ?`,
+       FROM question q JOIN word w ON w.id = q.word_id
+       WHERE q.id = ? AND q.archived = 0 AND w.archived = 0`,
     ).get(qid) as { id: number; type: string; answer: string; analysis: string | null; word_id: number; unit_id: number } | undefined;
     if (!q) throw new HttpError(404, '题目不存在');
     const words = unitWords(q.unit_id);
@@ -608,7 +618,7 @@ export function buildApp(db: DB, cfg: Config = defaultConfig, now: () => Date = 
     const user = auth(req);
     const rows = db.prepare(
       `SELECT w.* FROM user_word uw JOIN word w ON w.id = uw.word_id
-       WHERE uw.user_id = ? AND uw.due_date IS NOT NULL AND uw.due_date <= ?
+       WHERE uw.user_id = ? AND w.archived = 0 AND uw.due_date IS NOT NULL AND uw.due_date <= ?
        ORDER BY uw.wrong_count DESC, uw.due_date`,
     ).all(user.id, today()) as unknown as WordRow[];
     const pools = new Map<number, WordRow[]>();
@@ -624,8 +634,10 @@ export function buildApp(db: DB, cfg: Config = defaultConfig, now: () => Date = 
     const wordId = intParam((req.params as { wordId: string }).wordId, 'wordId');
     const correct = (req.body as { correct?: unknown })?.correct;
     if (typeof correct !== 'boolean') throw new HttpError(400, 'correct 须为布尔值');
-    const row = db.prepare('SELECT stage, learned_at FROM user_word WHERE user_id = ? AND word_id = ?')
-      .get(user.id, wordId) as { stage: number; learned_at: string | null } | undefined;
+    const row = db.prepare(
+      `SELECT uw.stage, uw.learned_at FROM user_word uw JOIN word w ON w.id = uw.word_id
+       WHERE uw.user_id = ? AND uw.word_id = ? AND w.archived = 0`,
+    ).get(user.id, wordId) as { stage: number; learned_at: string | null } | undefined;
     if (!row?.learned_at) throw new HttpError(404, '该词尚未学习');
     const next = nextReview(row.stage, correct, today(), cfg.reviewIntervals);
     db.prepare(
@@ -639,7 +651,8 @@ export function buildApp(db: DB, cfg: Config = defaultConfig, now: () => Date = 
     const rows = db.prepare(
       `SELECT q.id, q.word_id, q.type, q.stem, q.options, w.headword, wq.wrong_count, wq.last_wrong_at
        FROM wrong_question wq JOIN question q ON q.id = wq.question_id JOIN word w ON w.id = q.word_id
-       WHERE wq.user_id = ? AND wq.resolved = 0 ORDER BY wq.last_wrong_at DESC`,
+       WHERE wq.user_id = ? AND wq.resolved = 0 AND q.archived = 0 AND w.archived = 0
+       ORDER BY wq.last_wrong_at DESC`,
     ).all(user.id) as { id: number; word_id: number; type: string; stem: string; options: string | null;
       headword: string; wrong_count: number; last_wrong_at: string }[];
     return {

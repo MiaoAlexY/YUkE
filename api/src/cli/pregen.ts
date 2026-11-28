@@ -50,7 +50,7 @@ async function callLlm(prompt: string): Promise<string> {
 async function generate() {
   const rows = db.prepare(
     `SELECT s.id, s.key, s.text, w.headword FROM sentence s JOIN word w ON w.id = s.word_id
-     WHERE s.explanation_status = 'none' ORDER BY s.id`,
+     WHERE s.explanation_status = 'none' AND s.archived = 0 AND w.archived = 0 ORDER BY s.id`,
   ).all() as { id: number; key: string; text: string; headword: string }[];
   console.log(`待生成 ${rows.length} 条`);
   const save = db.prepare(`UPDATE sentence SET explanation = ?, explanation_status = 'draft' WHERE id = ?`);
@@ -72,7 +72,7 @@ async function generate() {
 function exportDrafts(path: string) {
   const rows = db.prepare(
     `SELECT s.key, s.text, s.explanation, w.headword FROM sentence s JOIN word w ON w.id = s.word_id
-     WHERE s.explanation_status = 'draft' ORDER BY s.id`,
+     WHERE s.explanation_status = 'draft' AND s.archived = 0 AND w.archived = 0 ORDER BY s.id`,
   ).all() as { key: string; text: string; explanation: string; headword: string }[];
   const items: ReviewItem[] = rows.map((r) => {
     const { before, answer, after } = parseBlank(r.text);
