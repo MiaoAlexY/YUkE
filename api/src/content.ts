@@ -2,7 +2,7 @@
 // 教研的 Excel / 词卡转写成此格式后导入，格式说明见 data/README.md。
 
 import { tx, type DB } from './db.ts';
-import { parseBlank } from './domain.ts';
+import { locateForm, parseBlank } from './domain.ts';
 
 export interface SentenceInput {
   key: string;
@@ -21,12 +21,24 @@ export interface QuestionInput {
   analysis?: string;
 }
 
+export interface PassageMarkInput {
+  /** 第几句，从 1 开始，按课文句子的顺序 */
+  line: number;
+  wordKey: string;
+  /** 这一句里实际写出的词形，不是单词原形 */
+  form: string;
+  /** 从 1 开始的字符位置。词形只出现一次时可以不填 */
+  start?: number;
+}
+
 export interface PassageInput {
   key: string;
   title: string;
   /** 须写明是否原创示例。未获教材授权前不要放入课文原文 */
   note?: string;
   lines: { en: string; cn: string }[];
+  /** 省略表示这次导入不改标注；空数组表示清空 */
+  marks?: PassageMarkInput[];
 }
 
 export interface WordInput {
@@ -100,6 +112,30 @@ export function validateContent(c: ContentFile): string[] {
       if (!p.lines?.length) errors.push(`${pw}：至少要有一句`);
       for (const [i, line] of (p.lines ?? []).entries()) {
         if (!line?.en?.trim() || !line?.cn?.trim()) errors.push(`${pw} 第 ${i + 1} 句：英文和中文都要填`);
+      }
+      const wordByKey = new Map((u.words ?? []).map((w) => [w.key, w]));
+      const occupied: { line: number; start: number; end: number }[] = [];
+      for (const [i, m] of (p.marks ?? []).entries()) {
+        const mw = `${pw} 标注 ${i + 1}`;
+        const line = p.lines?.[m.line - 1];
+        if (!line?.en) {
+          errors.push(`${mw}：第 ${m.line} 句不存在`);
+          continue;
+        }
+        if (!wordByKey.has(m.wordKey)) {
+          errors.push(`${mw}：单词 ${m.wordKey} 不在本单元`);
+          continue;
+        }
+        try {
+          const loc = locateForm(line.en, m.form, m.start);
+          if (occupied.some((o) => o.line === m.line && loc.start < o.end && o.start < loc.end)) {
+            errors.push(`${mw}：和同一句里的另一处标注重叠`);
+          } else {
+            occupied.push({ line: m.line, start: loc.start, end: loc.end });
+          }
+        } catch (e) {
+          errors.push(`${mw}：${e instanceof Error ? e.message : '词形无法定位'}`);
+        }
       }
     }
   }
@@ -264,6 +300,11 @@ export function importContent(db: DB, c: ContentFile): ImportStats {
     );
     const clearLines = db.prepare('DELETE FROM passage_line WHERE passage_id = ?');
     const upLine = db.prepare('INSERT INTO passage_line (passage_id, seq, en, cn) VALUES (?, ?, ?, ?)');
+    const clearMarks = db.prepare('DELETE FROM passage_mark WHERE passage_id = ?');
+    const upMark = db.prepare(
+      'INSERT INTO passage_mark (passage_id, line_seq, word_id, form, start_at) VALUES (?, ?, ?, ?, ?)',
+    );
+    const wordIdOf = db.prepare('SELECT id FROM word WHERE key = ? AND unit_id = ?');
     const stats: ImportStats = { units: 0, words: 0, sentences: 0, questions: 0, passages: 0 };
     const keys = contentKeys(c);
     db.exec('CREATE TEMP TABLE IF NOT EXISTS import_keys (kind TEXT, key TEXT, PRIMARY KEY (kind, key))');
@@ -295,6 +336,14 @@ export function importContent(db: DB, c: ContentFile): ImportStats {
         const passage = upPassage.get(p.key, unit.id, i + 1, p.title, p.note ?? null) as { id: number };
         clearLines.run(passage.id);
         p.lines.forEach((line, n) => upLine.run(passage.id, n + 1, line.en, line.cn));
+        if (p.marks) {
+          clearMarks.run(passage.id);
+          for (const m of p.marks) {
+            const loc = locateForm(p.lines[m.line - 1].en, m.form, m.start);
+            const word = wordIdOf.get(m.wordKey, unit.id) as { id: number };
+            upMark.run(passage.id, m.line, word.id, m.form, loc.start);
+          }
+        }
         stats.passages++;
       });
     }
@@ -327,14 +376,37 @@ export function exportContent(db: DB, code: string): ContentFile | null {
   const sentencesOf = db.prepare('SELECT * FROM sentence WHERE word_id = ? AND archived = 0 ORDER BY id');
   const questionsOf = db.prepare('SELECT * FROM question WHERE word_id = ? AND archived = 0 ORDER BY id');
   const passagesOf = db.prepare('SELECT * FROM passage WHERE unit_id = ? AND archived = 0 ORDER BY seq, id');
-  const linesOf = db.prepare('SELECT en, cn FROM passage_line WHERE passage_id = ? ORDER BY seq, id');
+  const linesOf = db.prepare('SELECT seq, en, cn FROM passage_line WHERE passage_id = ? ORDER BY seq, id');
+  const marksOf = db.prepare(
+    `SELECT pm.line_seq, pm.form, pm.start_at, w.key AS word_key
+     FROM passage_mark pm JOIN word w ON w.id = pm.word_id
+     WHERE pm.passage_id = ? AND w.archived = 0 ORDER BY pm.line_seq, pm.start_at`,
+  );
   return {
     textbook: { code: tb.code, name: tb.name },
     units: units.map((u) => {
-      const passages = (passagesOf.all(u.id) as Record<string, string | number | null>[]).map((p) => ({
-        key: String(p.key), title: String(p.title), note: opt(p.note as string | null),
-        lines: (linesOf.all(p.id) as { en: string; cn: string }[]).map((l) => ({ en: l.en, cn: l.cn })),
-      }));
+      const passages = (passagesOf.all(u.id) as Record<string, string | number | null>[]).map((p) => {
+        const lines = linesOf.all(p.id) as { seq: number; en: string; cn: string }[];
+        const marks = (marksOf.all(p.id) as { line_seq: number; form: string; start_at: number; word_key: string }[])
+          .map((m) => {
+            const en = lines.find((l) => l.seq === m.line_seq)?.en ?? '';
+            let unique = false;
+            try {
+              unique = locateForm(en, m.form).start === m.start_at;
+            } catch {
+              unique = false;
+            }
+            return {
+              line: m.line_seq, wordKey: m.word_key, form: m.form,
+              ...(unique ? {} : { start: m.start_at + 1 }),
+            };
+          });
+        return {
+          key: String(p.key), title: String(p.title), note: opt(p.note as string | null),
+          lines: lines.map((l) => ({ en: l.en, cn: l.cn })),
+          ...(marks.length ? { marks } : {}),
+        };
+      });
       return {
       seq: u.seq,
       title: u.title,

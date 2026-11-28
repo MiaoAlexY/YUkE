@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../models.dart';
 import '../widgets.dart';
+import 'highlight.dart';
 import 'match.dart';
 import 'passage.dart';
 import 'study.dart';
@@ -38,6 +39,12 @@ class _UnitScreenState extends State<UnitScreen> {
       builder: (_) => StudyScreen(unitId: widget.unitId, index: g.index),
     ));
     if (mounted) _reload();
+  }
+
+  Future<void> _highlight(GroupInfo g) async {
+    await Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => HighlightScreen(unitId: widget.unitId, index: g.index, title: widget.title),
+    ));
   }
 
   Future<void> _match(GroupInfo g) async {
@@ -108,10 +115,13 @@ class _UnitScreenState extends State<UnitScreen> {
                       overflow: TextOverflow.ellipsis,
                     ),
                     trailing: g.completed
-                        ? TextButton(
-                            onPressed: () => _match(g),
-                            child: Text(g.matchCompleted ? '再玩' : '消消乐'),
-                          )
+                        ? Column(mainAxisSize: MainAxisSize.min, children: [
+                            TextButton(onPressed: () => _highlight(g), child: const Text('课文高亮')),
+                            TextButton(
+                              onPressed: () => _match(g),
+                              child: Text(g.matchCompleted ? '再玩' : '消消乐'),
+                            ),
+                          ])
                         : null,
                     enabled: g.unlocked,
                     onTap: g.unlocked ? () => _study(g) : null,

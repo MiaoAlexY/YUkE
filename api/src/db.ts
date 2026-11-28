@@ -151,6 +151,17 @@ CREATE TABLE IF NOT EXISTS passage_line (
   cn TEXT NOT NULL
 );
 
+-- 课文里本组词的实际词形。由教研标注，不按原形自动扫描
+CREATE TABLE IF NOT EXISTS passage_mark (
+  id INTEGER PRIMARY KEY,
+  passage_id INTEGER NOT NULL REFERENCES passage(id) ON DELETE CASCADE,
+  line_seq INTEGER NOT NULL,
+  word_id INTEGER NOT NULL REFERENCES word(id),
+  form TEXT NOT NULL,
+  start_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_passage_mark ON passage_mark(passage_id, line_seq);
+
 -- 当天跟读过的句子。同一句同一天只记一次，供学习计划对照句数目标
 CREATE TABLE IF NOT EXISTS follow_log (
   user_id INTEGER NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,

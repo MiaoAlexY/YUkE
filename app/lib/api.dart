@@ -116,6 +116,9 @@ class Api {
   Future<PassageSet> passages(int unitId) async =>
       PassageSet.fromJson(await _send('GET', '/api/units/$unitId/passages') as Map<String, dynamic>);
 
+  Future<HighlightSet> highlights(int unitId, int index) async =>
+      HighlightSet.fromJson(await _send('GET', '/api/units/$unitId/groups/$index/highlights') as Map<String, dynamic>);
+
   Future<void> markFollow(int unitId, String key, int seq) =>
       _send('POST', '/api/units/$unitId/follow', {'key': key, 'seq': seq});
 

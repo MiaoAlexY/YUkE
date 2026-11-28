@@ -192,11 +192,14 @@ test('课文编号留空续上一篇，跨单元重复编号报错', async () =>
   const wb = new ExcelJS.Workbook();
   await wb.xlsx.load(buf as unknown as ArrayBuffer);
   const ws = wb.getWorksheet('课文')!;
-  for (let row = 2; row <= 5; row++) ws.getRow(row).getCell(2).value = null;
+  ws.eachRow((row, n) => { if (n > 1) row.getCell(2).value = null; });
+  // 编号被清掉后，标注表里的旧编号对不上，这则测试只看续篇
+  const markSheet = wb.getWorksheet('课文标注');
+  if (markSheet) wb.removeWorksheet(markSheet.id);
   const parsed = await xlsxToContent(Buffer.from(await wb.xlsx.writeBuffer()));
   assert.deepEqual(parsed.errors, []);
   assert.equal(parsed.content!.units[0].passages!.length, 1);
-  assert.equal(parsed.content!.units[0].passages![0].lines.length, 4);
+  assert.equal(parsed.content!.units[0].passages![0].lines.length, 6);
 
   const two: ContentFile = {
     textbook: { code: 't', name: 't' },
