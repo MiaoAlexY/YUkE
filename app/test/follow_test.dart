@@ -1,5 +1,6 @@
 // 逐词跟读、课文遮盖跟读、学习计划难度档。
 
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -88,12 +89,43 @@ http.Client _backend() => MockClient((req) async {
       return http.Response(jsonEncode(body), 200, headers: {'content-type': 'application/json; charset=utf-8'});
     });
 
+class HoldVoice extends MemoryVoice {
+  HoldVoice(this.hold);
+  final Completer<void> hold;
+  int stops = 0;
+
+  @override
+  Future<void> start() async {
+    await hold.future;
+    await super.start();
+  }
+
+  @override
+  Future<String?> stop() async {
+    stops++;
+    return super.stop();
+  }
+}
+
+class SlowStopVoice extends MemoryVoice {
+  int stops = 0;
+
+  @override
+  Future<String?> stop() async {
+    stops++;
+    await Future<void>.delayed(const Duration(milliseconds: 40));
+    return super.stop();
+  }
+}
+
 Widget _box(Widget home, Voice voice) => AppScope(
       api: Api(client: _backend(), baseUrl: 'http://x'),
       speech: Speech(),
       voice: voice,
       child: MaterialApp(home: Scaffold(body: SingleChildScrollView(child: home))),
     );
+
+void _noop() {}
 
 void main() {
   setUp(() {
@@ -162,6 +194,76 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('可以再试一次'), findsOneWidget);
     expect(find.text('继续'), findsOneWidget);
+  });
+
+  testWidgets('授权还没回来就继续，离开后不会接着录', (tester) async {
+    tester.view.physicalSize = const Size(1200, 2000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final hold = Completer<void>();
+    final voice = HoldVoice(hold);
+    var dones = 0;
+    await tester.pumpWidget(_box(ReadStep(word: 'habit', onDone: () => dones++), voice));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('开始录音'));
+    await tester.pump();
+    expect(voice.recording, isFalse);
+    expect(voice.stops, 0);
+    await tester.tap(find.text('继续'));
+    await tester.pump();
+    expect(dones, 1);
+    expect(voice.stops, greaterThan(0));
+    hold.complete();
+    await tester.pump();
+    await tester.pump();
+    expect(voice.recording, isFalse);
+    expect(dones, 1);
+  });
+
+  testWidgets('正在录音时返回会停止', (tester) async {
+    tester.view.physicalSize = const Size(1200, 2000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final voice = MemoryVoice();
+    await tester.pumpWidget(AppScope(
+      api: Api(client: _backend(), baseUrl: 'http://x'),
+      speech: Speech(),
+      voice: voice,
+      child: MaterialApp(home: Builder(builder: (ctx) => Scaffold(
+        body: FilledButton(
+          onPressed: () => Navigator.of(ctx).push(MaterialPageRoute<void>(
+            builder: (_) => Scaffold(appBar: AppBar(title: const Text('跟读')), body: ReadStep(word: 'habit', onDone: _noop)),
+          )),
+          child: const Text('打开'),
+        ),
+      ))),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('打开'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('开始录音'));
+    await tester.pump();
+    expect(voice.recording, isTrue);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(voice.recording, isFalse);
+  });
+
+  testWidgets('连点继续只前进一步', (tester) async {
+    tester.view.physicalSize = const Size(1200, 2000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final voice = SlowStopVoice();
+    var dones = 0;
+    await tester.pumpWidget(_box(ReadStep(word: 'habit', onDone: () => dones++), voice));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('开始录音'));
+    await tester.pump();
+    await tester.tap(find.text('继续'));
+    await tester.pump();
+    await tester.tap(find.text('继续'));
+    await tester.pump(const Duration(milliseconds: 80));
+    expect(dones, 1);
   });
 
   testWidgets('麦克风不可用时仍可继续', (tester) async {

@@ -81,6 +81,23 @@ export function buildApp(db: DB, cfg: Config = defaultConfig, now: () => Date = 
   /** 单元内顺序解锁：第 0 组开放，其余须前一组已完成（已完成的组可随时回看） */
   const isUnlocked = (done: Set<number>, index: number) => index === 0 || done.has(index) || done.has(index - 1);
 
+  function groupIndexAt(sizes: number[], offset: number): number {
+    let cursor = 0;
+    for (let g = 0; g < sizes.length; g++) {
+      if (offset < cursor + sizes[g]) return g;
+      cursor += sizes[g];
+    }
+    return Math.max(0, sizes.length - 1);
+  }
+
+  /** 干扰项只能来自已解锁的词，避免还锁着的组把释义泄出去 */
+  function unlockedWords(userId: number, unitId: number): WordRow[] {
+    const words = unitWords(unitId);
+    const sizes = groupSizes(words.length, cfg.groupSize, cfg.groupMode);
+    const done = completedGroups(userId, unitId);
+    return words.filter((_, i) => isUnlocked(done, groupIndexAt(sizes, i)));
+  }
+
   /** 四选一：正确答案加最多 3 个不重复的干扰项。干扰项取 pool，不足 4 个就少几个 */
   function optionList(correct: string, pool: string[]): string[] {
     const others = shuffle(pool.filter((x) => x !== correct));
@@ -334,7 +351,7 @@ export function buildApp(db: DB, cfg: Config = defaultConfig, now: () => Date = 
     if (!isUnlocked(completedGroups(user.id, unit.id), index)) throw new HttpError(403, '请先完成上一组');
     const [s, e] = groupRange(sizes, index);
     const group = words.slice(s, e);
-    const pool = group.length >= 4 ? group : words;
+    const pool = group.length >= 4 ? group : unlockedWords(user.id, unit.id);
     const ids = group.map((w) => w.id);
     const session = db.prepare(
       'SELECT step, step_count, correct, answered FROM group_session WHERE user_id = ? AND unit_id = ? AND group_index = ?',
@@ -423,9 +440,17 @@ export function buildApp(db: DB, cfg: Config = defaultConfig, now: () => Date = 
     const user = auth(req);
     const qid = intParam((req.params as { questionId: string }).questionId, 'questionId');
     const input = String((req.body as { answer?: unknown })?.answer ?? '');
-    const q = db.prepare('SELECT id, type, answer, analysis FROM question WHERE id = ?').get(qid) as
-      { id: number; type: string; answer: string; analysis: string | null } | undefined;
+    const q = db.prepare(
+      `SELECT q.id, q.type, q.answer, q.analysis, w.id AS word_id, w.unit_id
+       FROM question q JOIN word w ON w.id = q.word_id WHERE q.id = ?`,
+    ).get(qid) as { id: number; type: string; answer: string; analysis: string | null; word_id: number; unit_id: number } | undefined;
     if (!q) throw new HttpError(404, '题目不存在');
+    const words = unitWords(q.unit_id);
+    const sizes = groupSizes(words.length, cfg.groupSize, cfg.groupMode);
+    const at = words.findIndex((w) => w.id === q.word_id);
+    if (at < 0 || !isUnlocked(completedGroups(user.id, q.unit_id), groupIndexAt(sizes, at))) {
+      throw new HttpError(403, '请先完成上一组');
+    }
     const correct = q.type === 'spelling' ? answerMatches(input, q.answer) : input === q.answer;
     const ts = now().toISOString();
     if (correct) {
@@ -531,7 +556,7 @@ export function buildApp(db: DB, cfg: Config = defaultConfig, now: () => Date = 
     ).all(user.id, today()) as unknown as WordRow[];
     const pools = new Map<number, WordRow[]>();
     const poolFor = (unitId: number) => {
-      if (!pools.has(unitId)) pools.set(unitId, unitWords(unitId));
+      if (!pools.has(unitId)) pools.set(unitId, unlockedWords(user.id, unitId));
       return pools.get(unitId)!;
     };
     return { words: rows.map((w) => wordDto(w, poolFor(w.unit_id))) };

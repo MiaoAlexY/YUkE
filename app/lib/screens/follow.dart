@@ -4,6 +4,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../follow_score.dart';
+import '../voice.dart';
 import '../widgets.dart';
 import 'exercises.dart';
 
@@ -22,7 +23,11 @@ class FollowBox extends StatefulWidget {
 }
 
 class _FollowBoxState extends State<FollowBox> {
+  Voice? _voice;
   bool _recording = false;
+  bool _starting = false;
+  bool _continuing = false;
+  int _gen = 0;
   bool _blocked = false;
   String? _clip;
   bool _playingMine = false;
@@ -39,11 +44,35 @@ class _FollowBoxState extends State<FollowBox> {
     }
   }
 
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _voice = AppScope.of(context).voice;
+  }
+
+  @override
+  void dispose() {
+    _gen++;
+    if (_recording || _starting) {
+      _voice?.stop();
+    }
+    super.dispose();
+  }
+
+  Future<void> _stopVoice() async {
+    try {
+      await _voice?.stop();
+    } catch (_) {}
+  }
+
   Future<void> _toggle() async {
-    final voice = AppScope.of(context).voice;
+    if (_continuing || _starting) return;
+    final voice = _voice;
+    if (voice == null) return;
     if (_recording) {
+      final gen = _gen;
       final clip = await voice.stop();
-      if (!mounted) return;
+      if (!mounted || gen != _gen) return;
       final score = clip == null ? null : AppScope.of(context).scorer.score(widget.speakText, voice.samples);
       setState(() {
         _recording = false;
@@ -54,12 +83,20 @@ class _FollowBoxState extends State<FollowBox> {
       });
       return;
     }
+    final gen = ++_gen;
+    _starting = true;
+    if (mounted) setState(() {});
     try {
       // 直接 start：网页上要留在这次点击里才会弹出麦克风授权。
       await voice.start();
-      if (mounted) setState(() { _recording = true; _blocked = false; });
+      if (!mounted || gen != _gen) {
+        await voice.stop();
+        return;
+      }
+      setState(() { _recording = true; _starting = false; _blocked = false; });
     } catch (_) {
-      if (mounted) setState(() { _recording = false; _blocked = true; });
+      _starting = false;
+      if (mounted && gen == _gen) setState(() { _recording = false; _blocked = true; });
     }
   }
 
@@ -77,11 +114,14 @@ class _FollowBoxState extends State<FollowBox> {
   }
 
   Future<void> _continue() async {
-    if (_recording) {
-      final clip = await AppScope.of(context).voice.stop();
-      _clip = clip ?? _clip;
-      _recording = false;
-    }
+    if (_continuing) return;
+    _continuing = true;
+    _gen++;
+    if (mounted) setState(() {});
+    if (_recording || _starting) await _stopVoice();
+    _recording = false;
+    _starting = false;
+    if (!mounted) return;
     widget.onContinue();
   }
 
@@ -102,7 +142,7 @@ class _FollowBoxState extends State<FollowBox> {
           child: Text('麦克风不可用（没有授权，或这台设备没有麦克风）。可以先听标准发音，再继续。', textAlign: TextAlign.center),
         ),
       FilledButton.tonal(
-        onPressed: _toggle,
+        onPressed: (_starting || _continuing) ? null : _toggle,
         child: Text(_recording ? '停止录音' : '开始录音'),
       ),
       if (_score != null) ...[
@@ -122,7 +162,7 @@ class _FollowBoxState extends State<FollowBox> {
         OutlinedButton(onPressed: _playingMine ? null : _playMine, child: const Text('听我的发音')),
       ],
       const SizedBox(height: 16),
-      FilledButton(onPressed: _continue, child: Text(widget.continueLabel)),
+      FilledButton(onPressed: _continuing ? null : _continue, child: Text(widget.continueLabel)),
     ]);
   }
 }
