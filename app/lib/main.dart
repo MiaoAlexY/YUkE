@@ -9,6 +9,9 @@ import 'voice.dart';
 import 'widgets.dart';
 
 void main() {
+  // 网页上录音和朗读插件会在构造时注册到平台通道。绑定还没初始化时，
+  // 通道是空的，整页停在白屏。必须先于 DeviceVoice / Speech 调用。
+  WidgetsFlutterBinding.ensureInitialized();
   runApp(KeyuApp(api: Api(), speech: Speech(), voice: DeviceVoice()));
 }
 
