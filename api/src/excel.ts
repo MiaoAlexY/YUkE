@@ -9,11 +9,11 @@
 
 import ExcelJS from 'exceljs';
 import type { ContentFile, PassageInput, QuestionInput, SentenceInput, WordInput } from './content.ts';
-import { locateForm } from './domain.ts';
+import { joinSyllableAudio, locateForm, splitSyllableAudio } from './domain.ts';
 
 const SHEETS = {
   textbook: { name: '教材', columns: ['代码', '名称'] },
-  words: { name: '单词', columns: ['单元序号', '单元名称', '词条编号', '单词', '音标', '词性', '释义', '音节', '例句', '例句翻译', '图片'] },
+  words: { name: '单词', columns: ['单元序号', '单元名称', '词条编号', '单词', '音标', '词性', '释义', '音节', '音节音频', '例句', '例句翻译', '图片'] },
   sentences: { name: '课外原句', columns: ['单元序号', '单词', '原句编号', '原句', '翻译', 'AI讲解', '审核状态'] },
   questions: { name: '真题', columns: ['单元序号', '单词', '题目编号', '题型', '题干', '选项A', '选项B', '选项C', '选项D', '答案', '解析'] },
   passages: { name: '课文', columns: ['单元序号', '课文编号', '课文标题', '说明', '句序', '英文', '中文'] },
@@ -23,6 +23,7 @@ const SHEETS = {
 const NOTES: Record<string, string> = {
   '词条编号': '可留空自动生成；学生开始使用后不要再改',
   '音节': '用连字符分隔，例：com-pu-ter；去掉连字符须与单词一致',
+  '音节音频': '与音节一一对应，用 | 分开。空段表示这一段用系统朗读。须为原创或已授权的 http(s) 地址，不要放教材原音',
   '原句': '用 [[ ]] 标出目标词在句中的实际词形，即挖空处，例：We [[used]] it.',
   '审核状态': '通过 / 草稿；只有「通过」的 AI 讲解展示给学生',
   '题型': '选择 / 拼写',
@@ -56,7 +57,7 @@ export async function contentToXlsx(c: ContentFile): Promise<Buffer> {
 
   sheet(SHEETS.textbook, [20, 40]).addRow([c.textbook.code, c.textbook.name]);
 
-  const ws = sheet(SHEETS.words, [9, 24, 22, 16, 18, 8, 18, 16, 40, 30, 30]);
+  const ws = sheet(SHEETS.words, [9, 24, 22, 16, 18, 8, 18, 16, 36, 40, 30, 30]);
   const ss = sheet(SHEETS.sentences, [9, 16, 24, 50, 36, 60, 10]);
   const qs = sheet(SHEETS.questions, [9, 16, 24, 8, 50, 14, 14, 14, 14, 10, 40]);
   const ps = sheet(SHEETS.passages, [9, 24, 28, 36, 8, 56, 36]);
@@ -70,7 +71,8 @@ export async function contentToXlsx(c: ContentFile): Promise<Buffer> {
       }
     }
     for (const w of u.words) {
-      ws.addRow([u.seq, u.title, w.key, w.headword, w.phonetic, w.pos, w.meaning, w.syllables, w.exampleEn, w.exampleCn, w.image]);
+      ws.addRow([u.seq, u.title, w.key, w.headword, w.phonetic, w.pos, w.meaning, w.syllables,
+        joinSyllableAudio(w.syllableAudio), w.exampleEn, w.exampleCn, w.image]);
       for (const s of w.sentences ?? []) {
         ss.addRow([u.seq, w.headword, s.key, s.text, s.translation, s.explanation,
           s.explanation ? (s.explanationStatus === 'approved' ? '通过' : '草稿') : undefined]);
@@ -100,8 +102,8 @@ function cellText(row: ExcelJS.Row, col: number): string {
   return (cell.text ?? '').trim();
 }
 
-/** 按表头名称取列，列顺序可以调整 */
-function readSheet(wb: ExcelJS.Workbook, def: { name: string; columns: readonly string[] }, errors: string[], required: boolean) {
+/** 按表头名称取列，列顺序可以调整。optional 里的列可以不存在（旧表仍能导入）。 */
+function readSheet(wb: ExcelJS.Workbook, def: { name: string; columns: readonly string[] }, errors: string[], required: boolean, optional: readonly string[] = []) {
   const ws = wb.getWorksheet(def.name);
   if (!ws) {
     if (required) errors.push(`缺少工作表「${def.name}」`);
@@ -110,7 +112,7 @@ function readSheet(wb: ExcelJS.Workbook, def: { name: string; columns: readonly 
   const header = ws.getRow(1);
   const colOf = new Map<string, number>();
   header.eachCell((cell, col) => colOf.set(String(cell.text ?? '').trim(), col));
-  const missing = def.columns.filter((c) => !colOf.has(c));
+  const missing = def.columns.filter((c) => !colOf.has(c) && !optional.includes(c));
   if (missing.length) {
     errors.push(`工作表「${def.name}」缺少列：${missing.join('、')}`);
     return [];
@@ -118,7 +120,10 @@ function readSheet(wb: ExcelJS.Workbook, def: { name: string; columns: readonly 
   const rows: { line: number; get: (col: string) => string }[] = [];
   ws.eachRow((row, line) => {
     if (line === 1) return;
-    const get = (col: string) => cellText(row, colOf.get(col)!);
+    const get = (col: string) => {
+      const at = colOf.get(col);
+      return at == null ? '' : cellText(row, at);
+    };
     if (def.columns.every((c) => get(c) === '')) return; // 跳过空行
     rows.push({ line, get });
   });
@@ -145,7 +150,7 @@ export async function xlsxToContent(buf: Buffer): Promise<XlsxParseResult> {
   // 单词
   const units = new Map<number, { title: string; words: WordInput[] }>();
   const wordIndex = new Map<string, WordInput>(); // 「单元序号|单词」→ 词条
-  for (const r of readSheet(wb, SHEETS.words, errors, true)) {
+  for (const r of readSheet(wb, SHEETS.words, errors, true, ['音节音频'])) {
     const where = `「单词」第 ${r.line} 行`;
     const seq = Number(r.get('单元序号'));
     if (!Number.isInteger(seq) || seq <= 0) {
@@ -168,6 +173,7 @@ export async function xlsxToContent(buf: Buffer): Promise<XlsxParseResult> {
       pos: r.get('词性') || undefined,
       meaning: r.get('释义'),
       syllables: r.get('音节') || undefined,
+      syllableAudio: splitSyllableAudio(r.get('音节音频')),
       exampleEn: r.get('例句') || undefined,
       exampleCn: r.get('例句翻译') || undefined,
       image: r.get('图片') || undefined,
