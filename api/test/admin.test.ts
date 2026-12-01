@@ -63,6 +63,34 @@ test('Excel：编号留空时自动生成，选择题答案可填字母', async 
   assert.equal(w.questions![0].answer, 'curious'); // 导出时写成字母 A，读回为选项原文
 });
 
+test('旧单词表没有音节音频列仍可导入', async () => {
+  const buf = await sampleXlsx((wb) => {
+    const header = wb.getWorksheet('单词')!.getRow(1);
+    header.eachCell((cell) => {
+      if (String(cell.text ?? '').trim() === '音节音频') cell.value = '忽略';
+    });
+  });
+  const parsed = await xlsxToContent(buf);
+  assert.deepEqual(parsed.errors, []);
+  assert.equal(parsed.content!.units[0].words[0].syllableAudio, undefined);
+});
+
+test('音节音频按竖线读回，并与原文段数对齐', async () => {
+  const buf = await sampleXlsx((wb) => {
+    const ws = wb.getWorksheet('单词')!;
+    let col = 0;
+    ws.getRow(1).eachCell((cell, i) => {
+      if (String(cell.text ?? '').trim() === '音节音频') col = i;
+    });
+    assert.ok(col > 0);
+    ws.getRow(2).getCell(col).value = 'https://example.com/cu.mp3||https://example.com/ous.mp3';
+  });
+  const parsed = await xlsxToContent(buf);
+  assert.deepEqual(parsed.errors, []);
+  assert.deepEqual(parsed.content!.units[0].words[0].syllableAudio,
+    ['https://example.com/cu.mp3', '', 'https://example.com/ous.mp3']);
+});
+
 test('非 xlsx 文件给出明确提示', async () => {
   const { errors } = await xlsxToContent(Buffer.from('hello'));
   assert.match(errors[0], /xlsx/);

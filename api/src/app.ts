@@ -20,7 +20,7 @@ type Config = typeof defaultConfig;
 interface WordRow {
   id: number; key: string; unit_id: number; seq: number; headword: string; phonetic: string | null;
   pos: string | null; meaning: string; syllables: string | null; example_en: string | null;
-  example_cn: string | null; image_url: string | null;
+  example_cn: string | null; image_url: string | null; syllable_audio: string | null;
 }
 interface User { id: number; nickname: string; accent: 'us' | 'uk'; plan_tier: string }
 
@@ -105,9 +105,18 @@ export function buildApp(db: DB, cfg: Config = defaultConfig, now: () => Date = 
   }
 
   function wordDto(w: WordRow, pool: WordRow[]) {
+    const syllables = w.syllables ? w.syllables.split('-') : [w.headword];
+    let syllableAudio: string[] | undefined;
+    if (w.syllable_audio) {
+      try {
+        const parsed = JSON.parse(w.syllable_audio) as unknown;
+        if (Array.isArray(parsed)) syllableAudio = parsed.map((x) => (typeof x === 'string' ? x : ''));
+      } catch { /* 坏数据不当成切片 */ }
+    }
     return {
       id: w.id, key: w.key, headword: w.headword, phonetic: w.phonetic, pos: w.pos, meaning: w.meaning,
-      syllables: w.syllables ? w.syllables.split('-') : [w.headword],
+      syllables,
+      ...(syllableAudio?.some((u) => u.trim()) ? { syllableAudio } : {}),
       exampleEn: w.example_en, exampleCn: w.example_cn, image: w.image_url,
       choices: optionList(w.meaning, pool.map((x) => x.meaning)),
       headwordChoices: optionList(w.headword, pool.map((x) => x.headword)),
