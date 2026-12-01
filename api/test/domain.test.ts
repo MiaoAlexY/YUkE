@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  addDays, answerMatches, groupRange, groupSizes, linkTimeLimitSeconds, localDate, locateForm, matchBoards,
-  nextReview, parseBlank, streak,
+  addDays, answerMatches, groupRange, groupSizes, joinSyllableAudio, linkTimeLimitSeconds, localDate, locateForm,
+  matchBoards, nextReview, parseBlank, splitSyllableAudio, streak,
 } from '../src/domain.ts';
 
 test('分组：53 词按 chunk 与 even 两种口径切分', () => {
@@ -42,6 +42,16 @@ test('连续打卡天数', () => {
 test('解析挖空标记', () => {
   assert.deepEqual(parseBlank('We [[discovered]] it.'), { before: 'We ', answer: 'discovered', after: ' it.' });
   assert.throws(() => parseBlank('no marker'));
+});
+
+test('音节音频按竖线分段，全空当作没填', () => {
+  assert.equal(splitSyllableAudio(undefined), undefined);
+  assert.equal(splitSyllableAudio('  '), undefined);
+  assert.deepEqual(splitSyllableAudio('https://example.com/cu.mp3| |https://example.com/ous.mp3'),
+    ['https://example.com/cu.mp3', '', 'https://example.com/ous.mp3']);
+  assert.equal(joinSyllableAudio(['', '']), undefined);
+  assert.equal(joinSyllableAudio(['https://example.com/cu.mp3', '', 'https://example.com/ous.mp3']),
+    'https://example.com/cu.mp3||https://example.com/ous.mp3');
 });
 
 test('课文标注只认实际词形', () => {

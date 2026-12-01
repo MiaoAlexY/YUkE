@@ -58,10 +58,11 @@ class _Feedback extends StatelessWidget {
   }
 }
 
-/// 音节分隔展示：com · pu · ter，点击音节高亮
+/// 音节分隔展示：com · pu · ter。点一下就读这一段：有教研切片就播切片，否则用系统 TTS。
 class SyllableWord extends StatefulWidget {
-  const SyllableWord({super.key, required this.syllables});
+  const SyllableWord({super.key, required this.syllables, this.audios = const []});
   final List<String> syllables;
+  final List<String> audios;
 
   @override
   State<SyllableWord> createState() => _SyllableWordState();
@@ -70,6 +71,21 @@ class SyllableWord extends StatefulWidget {
 class _SyllableWordState extends State<SyllableWord> {
   int? _active;
 
+  Future<void> _tap(int i) async {
+    setState(() => _active = i);
+    final text = widget.syllables[i];
+    final url = i < widget.audios.length ? widget.audios[i].trim() : '';
+    final scope = AppScope.of(context);
+    if (url.isNotEmpty) {
+      try {
+        await scope.voice.stopPlayback();
+        await scope.voice.play(url);
+        return;
+      } catch (_) {}
+    }
+    await scope.speech.speak(text);
+  }
+
   @override
   Widget build(BuildContext context) {
     final style = _wordStyle(context);
@@ -77,15 +93,19 @@ class _SyllableWordState extends State<SyllableWord> {
     return Wrap(alignment: WrapAlignment.center, crossAxisAlignment: WrapCrossAlignment.center, children: [
       for (var i = 0; i < widget.syllables.length; i++) ...[
         if (i > 0) Text('·', style: style.copyWith(color: scheme.outlineVariant)),
-        GestureDetector(
-          onTap: () => setState(() => _active = _active == i ? null : i),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 4),
-            decoration: BoxDecoration(
-              color: _active == i ? scheme.primaryContainer : null,
-              borderRadius: BorderRadius.circular(8),
+        Semantics(
+          button: true,
+          label: '朗读音节 ${widget.syllables[i]}',
+          child: GestureDetector(
+            onTap: () => _tap(i),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              decoration: BoxDecoration(
+                color: _active == i ? scheme.primaryContainer : null,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Text(widget.syllables[i], style: style.copyWith(color: i.isEven ? scheme.primary : scheme.tertiary)),
             ),
-            child: Text(widget.syllables[i], style: style.copyWith(color: i.isEven ? scheme.primary : scheme.tertiary)),
           ),
         ),
       ],
@@ -132,7 +152,7 @@ class _LearnStepState extends State<LearnStep> {
         ),
       ),
       _gap,
-      SyllableWord(syllables: w.syllables),
+      SyllableWord(syllables: w.syllables, audios: w.syllableAudio),
       const SizedBox(height: 4),
       Row(mainAxisAlignment: MainAxisAlignment.center, children: [
         if (w.phonetic != null) Text(w.phonetic!, style: text.titleLarge),

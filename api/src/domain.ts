@@ -133,6 +133,19 @@ const isLatinLetter = (ch: string | undefined) => !!ch && /[A-Za-z]/.test(ch);
  * 只认整段相同的写法，不按原形去套变形（discover 对不上 discovered，practice 对不上 practices）。
  * start1 是从 1 开始的字符位置；词形只出现一次时可以不填。
  */
+/** 音节音频按 | 分段，空段表示这一段没有切片。全空则当作没填。 */
+export function splitSyllableAudio(raw: string | undefined | null): string[] | undefined {
+  if (raw == null || !raw.trim()) return undefined;
+  const parts = raw.split('|').map((s) => s.trim());
+  if (parts.every((p) => p === '')) return undefined;
+  return parts;
+}
+
+export function joinSyllableAudio(parts: string[] | undefined): string | undefined {
+  if (!parts?.some((p) => p.trim())) return undefined;
+  return parts.map((p) => p.trim()).join('|');
+}
+
 export function locateForm(en: string, form: string, start1?: number): { start: number; end: number } {
   if (!form) throw new Error('缺少词形');
   const okAt = (i: number) =>
