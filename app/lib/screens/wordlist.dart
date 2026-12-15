@@ -1,13 +1,16 @@
 // 词表：无遮盖 / 遮中文 / 遮英文，并进入专项练习。
 // 只展开已解锁的组；未解锁的组显示锁，不展示释义。
+// 打印 / 导出 PDF 暂定只含当前筛选下已展示的已解锁词。
 
 import 'package:material_ui/material_ui.dart';
 
 import '../models.dart';
 import '../theme.dart';
 import '../widgets.dart';
+import '../wordlist_export.dart';
 import 'exercises.dart';
 import 'practice.dart';
+import 'wordlist_export_screen.dart';
 
 enum _Cover { none, zh, en }
 
@@ -144,6 +147,23 @@ class _WordListScreenState extends State<WordListScreen> {
                 words.isEmpty ? null : () => _open(DrillScreen(unitId: widget.unitId, groupIndex: _group, words: words, mode: 'spell')),
               ),
             ]),
+            const SizedBox(height: 10),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: _practiceButton(
+                '打印 / 导出 PDF',
+                Icons.print_rounded,
+                visible.isEmpty
+                    ? null
+                    : () => _open(WordListExportScreen(
+                          sheet: WordListSheet.fromLexicon(
+                            unitTitle: lex.title,
+                            groupIndex: _group,
+                            words: lex.words,
+                          ),
+                        )),
+              ),
+            ),
           ]),
         ),
         const SizedBox(height: 16),
