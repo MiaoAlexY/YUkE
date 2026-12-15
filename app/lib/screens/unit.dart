@@ -6,6 +6,7 @@ import '../widgets.dart';
 import 'highlight.dart';
 import 'match.dart';
 import 'passage.dart';
+import 'quote.dart';
 import 'study.dart';
 import 'wordlist.dart';
 
@@ -53,6 +54,12 @@ class _UnitScreenState extends State<UnitScreen> {
       builder: (_) => MatchScreen(unitId: widget.unitId, index: g.index),
     ));
     if (mounted) _reload();
+  }
+
+  Future<void> _quotes() async {
+    await Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => QuoteScreen(unitId: widget.unitId, title: widget.title),
+    ));
   }
 
   @override
@@ -216,6 +223,7 @@ class _UnitScreenState extends State<UnitScreen> {
                   onStudy: g.unlocked ? () => _study(g) : null,
                   onHighlight: g.completed ? () => _highlight(g) : null,
                   onMatch: g.completed ? () => _match(g) : null,
+                  onQuotes: g.completed ? _quotes : null,
                 ),
                 const SizedBox(height: 10),
               ],
@@ -234,6 +242,7 @@ class _GroupCard extends StatelessWidget {
     required this.onStudy,
     required this.onHighlight,
     required this.onMatch,
+    required this.onQuotes,
   });
 
   final GroupInfo group;
@@ -241,6 +250,7 @@ class _GroupCard extends StatelessWidget {
   final VoidCallback? onStudy;
   final VoidCallback? onHighlight;
   final VoidCallback? onMatch;
+  final VoidCallback? onQuotes;
 
   @override
   Widget build(BuildContext context) {
@@ -342,6 +352,16 @@ class _GroupCard extends StatelessWidget {
                 ),
               ),
             ]),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                minimumSize: const Size.fromHeight(42),
+                textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+              ),
+              onPressed: onQuotes,
+              icon: const Icon(Icons.emoji_events_rounded, size: 18, color: AppColors.brand),
+              label: const Text('金句闯关'),
+            ),
           ],
         ]),
       ),

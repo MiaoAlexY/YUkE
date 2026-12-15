@@ -240,3 +240,25 @@ test('课文编号留空续上一篇，跨单元重复编号报错', async () =>
   const dup = await xlsxToContent(await contentToXlsx(two));
   assert.ok(dup.errors.some((e) => e.includes('已用于单元')), dup.errors.join('\n'));
 });
+
+test('金句表能随模板往返，没有这张表的旧 Excel 仍能读单词', async () => {
+  const parsed = await xlsxToContent(await contentToXlsx(sample));
+  assert.deepEqual(parsed.errors, []);
+  const quotes = parsed.content!.units[0].quotes!;
+  assert.equal(quotes.length, 4);
+  assert.equal(quotes[0].text, sample.units[0].quotes![0].text);
+  assert.match(quotes[0].note ?? '', /非教材原文/);
+  assert.deepEqual(quotes[0].words, sample.units[0].quotes![0].words);
+  assert.deepEqual(quotes[1].words, ['s1-practice', 's1-wisdom', 's1-grammar']);
+
+  const buf = await contentToXlsx(sample);
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(buf as unknown as ArrayBuffer);
+  const sheet = wb.getWorksheet('金句');
+  assert.ok(sheet);
+  wb.removeWorksheet(sheet!.id);
+  const oldBook = await xlsxToContent(Buffer.from(await wb.xlsx.writeBuffer()));
+  assert.deepEqual(oldBook.errors, []);
+  assert.equal(oldBook.content!.units[0].quotes, undefined);
+  assert.ok(oldBook.content!.units[0].words.length > 0);
+});

@@ -12,7 +12,8 @@ import { config as defaultConfig } from './config.ts';
 import { registerAdmin } from './admin.ts';
 import { KIND_LABEL } from './report.ts';
 import {
-  answerMatches, firstReview, groupRange, groupSizes, localDate, nextReview, parseBlank, PRACTICE_LABEL, streak,
+  answerMatches, firstReview, groupRange, groupSizes, judgeQuote, localDate, nextReview, parseBlank, parseQuoteText,
+  PRACTICE_LABEL, QUOTE_STAGES, quoteBlanksMatch, quotePlain, streak, type QuoteStage,
 } from './domain.ts';
 
 type Config = typeof defaultConfig;
@@ -335,6 +336,113 @@ export function buildApp(db: DB, cfg: Config = defaultConfig, now: () => Date = 
       `INSERT OR IGNORE INTO follow_log (user_id, line_key, date, unit_id, created_at) VALUES (?, ?, ?, ?, ?)`,
     ).run(user.id, `${key}#${seq}`, today(), unit.id, now().toISOString());
     return { ok: true };
+  });
+
+  const quoteNotice = '这些句子是原创示例，不是教材原文。语音评测厂商还没选定，分数是本机音量暂代，不是正式语音评测分。录音只留在这台设备上。';
+  const quoteUnlockNote = '60–85 分是否算通关、是否发学币，以及降级完成是否算通过、是否解锁模块四，都还待确认。本次不发学币，也不据此解锁模块四。';
+
+  function requireQuotesUnlocked(userId: number, unitId: number) {
+    // 文档里模块三要模块一和模块二都完成。消消乐是否必须先打完，解锁判定仍待确认。
+    // 这里与课文高亮相同：学完一组即可进入，不把消消乐写成硬条件。
+    if (completedGroups(userId, unitId).size === 0) throw new HttpError(403, '请先学完一组再闯关');
+  }
+
+  app.get('/api/units/:unitId/quotes', async (req) => {
+    const user = auth(req);
+    const unit = requireUnit(intParam((req.params as { unitId: string }).unitId, 'unitId'));
+    requireQuotesUnlocked(user.id, unit.id);
+    const rows = db.prepare(
+      'SELECT id, key, seq, text, translation, note FROM quote WHERE unit_id = ? AND archived = 0 ORDER BY seq, id',
+    ).all(unit.id) as { id: number; key: string; seq: number; text: string; translation: string; note: string | null }[];
+    const progress = db.prepare(
+      `SELECT q.key AS key, a.stage AS stage, a.outcome AS outcome, a.degraded AS degraded,
+              a.provisional AS provisional, a.local_score AS localScore
+       FROM quote_attempt a JOIN quote q ON q.id = a.quote_id
+       WHERE a.user_id = ? AND q.unit_id = ? AND q.archived = 0
+       ORDER BY a.id`,
+    ).all(user.id, unit.id) as {
+      key: string; stage: string; outcome: string; degraded: number; provisional: number; localScore: number | null;
+    }[];
+    return {
+      unit: { id: unit.id, seq: unit.seq, title: unit.title },
+      notice: quoteNotice,
+      unlockNote: quoteUnlockNote,
+      provisional: true,
+      official: false,
+      quotes: rows.map((q) => ({
+        key: q.key, seq: q.seq, text: q.text, plain: quotePlain(q.text), translation: q.translation, note: q.note,
+      })),
+      progress: progress.map((p) => ({
+        key: p.key, stage: p.stage, outcome: p.outcome, degraded: p.degraded === 1,
+        provisional: p.provisional === 1, localScore: p.localScore,
+      })),
+    };
+  });
+
+  app.post('/api/units/:unitId/quotes/:key', async (req) => {
+    const user = auth(req);
+    const params = req.params as { unitId: string; key: string };
+    const unit = requireUnit(intParam(params.unitId, 'unitId'));
+    requireQuotesUnlocked(user.id, unit.id);
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    for (const banned of ['audio', 'recording', 'clip', 'samples', 'blob', 'pcm']) {
+      if (banned in body) throw new HttpError(400, '录音不上传，只留在这台设备上');
+    }
+    const stage = body.stage;
+    if (stage !== 'shadow' && stage !== 'cloze' && stage !== 'recite') throw new HttpError(400, '关卡不正确');
+    const quote = db.prepare(
+      'SELECT id, text FROM quote WHERE key = ? AND unit_id = ? AND archived = 0',
+    ).get(params.key, unit.id) as { id: number; text: string } | undefined;
+    if (!quote) throw new HttpError(404, '金句不存在');
+    const prev = QUOTE_STAGES[QUOTE_STAGES.indexOf(stage) - 1] as QuoteStage | undefined;
+    if (prev && !db.prepare('SELECT 1 FROM quote_attempt WHERE user_id = ? AND quote_id = ? AND stage = ?').get(user.id, quote.id, prev)) {
+      throw new HttpError(409, '请先完成上一关');
+    }
+    const degraded = body.degraded === true;
+    let localScore: number | null = null;
+    if (body.localScore != null && body.localScore !== '') {
+      if (typeof body.localScore !== 'number' || !Number.isInteger(body.localScore) || body.localScore < 0 || body.localScore > 100) {
+        throw new HttpError(400, '本地暂代分须为 0–100 的整数');
+      }
+      localScore = body.localScore;
+    }
+    let blanks: string[] | null = null;
+    if (body.blanks != null) {
+      if (!Array.isArray(body.blanks) || body.blanks.some((x) => typeof x !== 'string')) throw new HttpError(400, '填空须为字符串数组');
+      blanks = body.blanks;
+    }
+    let text: string | null = null;
+    if (body.text != null) {
+      if (typeof body.text !== 'string') throw new HttpError(400, '原句须为文本');
+      text = body.text;
+    }
+    const midChoice = body.midChoice == null ? null : body.midChoice;
+    if (midChoice != null && midChoice !== 'retry' && midChoice !== 'skip') throw new HttpError(400, '先过或再试的选择不正确');
+    const { forms } = parseQuoteText(quote.text);
+    const plain = quotePlain(quote.text);
+    let textCorrect: boolean | null = null;
+    if (stage === 'shadow') {
+      if (degraded && blanks) textCorrect = quoteBlanksMatch(forms, blanks);
+    } else if (stage === 'cloze') {
+      if (blanks) textCorrect = quoteBlanksMatch(forms, blanks);
+    } else if (text != null) {
+      textCorrect = answerMatches(text, plain);
+    }
+    const decision = judgeQuote({
+      stage, degraded, localScore, textCorrect, midChoice: midChoice as 'retry' | 'skip' | null,
+    });
+    const scored = !degraded && textCorrect == null && localScore != null;
+    if (decision.advance) {
+      db.prepare(
+        `INSERT INTO quote_attempt (user_id, quote_id, stage, outcome, local_score, degraded, provisional, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, 1, ?)`,
+      ).run(user.id, quote.id, stage, decision.outcome, scored ? localScore : null, degraded ? 1 : 0, now().toISOString());
+    }
+    return {
+      ...decision,
+      localScore: scored ? localScore : null,
+      scoreSource: scored ? 'local-energy' : null,
+    };
   });
 
   app.get('/api/units/:unitId/groups', async (req) => {
