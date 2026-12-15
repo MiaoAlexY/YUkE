@@ -2,7 +2,7 @@
 // 教研的 Excel / 词卡转写成此格式后导入，格式说明见 data/README.md。
 
 import { tx, type DB } from './db.ts';
-import { locateForm, parseBlank } from './domain.ts';
+import { joinSyllableAudio, locateForm, parseBlank, splitSyllableAudio } from './domain.ts';
 
 export interface SentenceInput {
   key: string;
@@ -48,6 +48,8 @@ export interface WordInput {
   pos?: string;
   meaning: string;
   syllables?: string;
+  /** 与音节等长，用 | 拆开后的每一段。空字符串表示这一段没有切片 */
+  syllableAudio?: string[];
   exampleEn?: string;
   exampleCn?: string;
   image?: string;
@@ -84,6 +86,18 @@ export function validateContent(c: ContentFile): string[] {
       const letters = (s: string) => s.replace(/[^a-z]/gi, '').toLowerCase();
       if (w.syllables && letters(w.syllables) !== letters(w.headword ?? '')) {
         errors.push(`${ww}：音节 ${w.syllables} 去掉连字符后与单词不一致`);
+      }
+      if (w.syllableAudio?.some((p) => p.trim())) {
+        const parts = (w.syllables ?? '').split('-').filter(Boolean);
+        if (!parts.length) errors.push(`${ww}：填写音节音频前要先填音节`);
+        else if (w.syllableAudio.length !== parts.length) {
+          errors.push(`${ww}：音节音频有 ${w.syllableAudio.length} 段，音节有 ${parts.length} 段，请用 | 对齐`);
+        }
+        for (const url of w.syllableAudio) {
+          if (url.trim() && !/^https?:\/\//i.test(url.trim())) {
+            errors.push(`${ww}：音节音频须是 http(s) 网址或留空`);
+          }
+        }
       }
       for (const s of w.sentences ?? []) {
         seen(s.key, `${ww} 原句`);
@@ -267,12 +281,12 @@ export function importContent(db: DB, c: ContentFile): ImportStats {
        ON CONFLICT(textbook_id, seq) DO UPDATE SET title = excluded.title RETURNING id`,
     );
     const upWord = db.prepare(
-      `INSERT INTO word (key, unit_id, seq, headword, phonetic, pos, meaning, syllables, example_en, example_cn, image_url, archived)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+      `INSERT INTO word (key, unit_id, seq, headword, phonetic, pos, meaning, syllables, example_en, example_cn, image_url, syllable_audio, archived)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
        ON CONFLICT(key) DO UPDATE SET unit_id = excluded.unit_id, seq = excluded.seq, headword = excluded.headword,
          phonetic = excluded.phonetic, pos = excluded.pos, meaning = excluded.meaning, syllables = excluded.syllables,
          example_en = excluded.example_en, example_cn = excluded.example_cn, image_url = excluded.image_url,
-         archived = 0
+         syllable_audio = excluded.syllable_audio, archived = 0
        RETURNING id`,
     );
     // 已审核的讲解不被导入覆盖，除非新文件也给出了讲解；原句文本改了而没给讲解时清空旧讲解，避免讲解对不上句子
@@ -320,6 +334,7 @@ export function importContent(db: DB, c: ContentFile): ImportStats {
         const word = upWord.get(
           w.key, unit.id, i + 1, w.headword, w.phonetic ?? null, w.pos ?? null, w.meaning,
           w.syllables ?? null, w.exampleEn ?? null, w.exampleCn ?? null, w.image ?? null,
+          w.syllableAudio?.some((p) => p.trim()) ? JSON.stringify(w.syllableAudio.map((p) => p.trim())) : null,
         ) as { id: number };
         stats.words++;
         for (const s of w.sentences ?? []) {
@@ -416,6 +431,9 @@ export function exportContent(db: DB, code: string): ContentFile | null {
         pos: opt(w.pos as string | null), meaning: String(w.meaning), syllables: opt(w.syllables as string | null),
         exampleEn: opt(w.example_en as string | null), exampleCn: opt(w.example_cn as string | null),
         image: opt(w.image_url as string | null),
+        syllableAudio: splitSyllableAudio(joinSyllableAudio(
+          w.syllable_audio ? (JSON.parse(String(w.syllable_audio)) as string[]) : undefined,
+        )),
         sentences: (sentencesOf.all(w.id) as Record<string, string | null>[]).map((s) => ({
           key: String(s.key), text: String(s.text), translation: opt(s.translation),
           explanation: opt(s.explanation),

@@ -94,10 +94,11 @@ class _Feedback extends StatelessWidget {
   }
 }
 
-/// 音节分隔展示：com · pu · ter，点击音节高亮
+/// 音节分隔展示：com · pu · ter。点一下就读这一段：有教研切片就播切片，否则用系统 TTS。
 class SyllableWord extends StatefulWidget {
-  const SyllableWord({super.key, required this.syllables});
+  const SyllableWord({super.key, required this.syllables, this.audios = const []});
   final List<String> syllables;
+  final List<String> audios;
 
   @override
   State<SyllableWord> createState() => _SyllableWordState();
@@ -105,6 +106,21 @@ class SyllableWord extends StatefulWidget {
 
 class _SyllableWordState extends State<SyllableWord> {
   int? _active;
+
+  Future<void> _tap(int i) async {
+    setState(() => _active = i);
+    final text = widget.syllables[i];
+    final url = i < widget.audios.length ? widget.audios[i].trim() : '';
+    final scope = AppScope.of(context);
+    if (url.isNotEmpty) {
+      try {
+        await scope.voice.stopPlayback();
+        await scope.voice.play(url);
+        return;
+      } catch (_) {}
+    }
+    await scope.speech.speak(text);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -121,25 +137,29 @@ class _SyllableWordState extends State<SyllableWord> {
               padding: const EdgeInsets.symmetric(horizontal: 2),
               child: Text('·', style: style.copyWith(color: AppColors.inkMuted, fontWeight: FontWeight.w400)),
             ),
-          GestureDetector(
-            onTap: () => setState(() => _active = _active == i ? null : i),
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 160),
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-              decoration: BoxDecoration(
-                color: _active == i
-                    ? (i.isEven ? AppColors.brandSoft : AppColors.aiSoft)
-                    : AppColors.canvas,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(
+          Semantics(
+            button: true,
+            label: '朗读音节 ${widget.syllables[i]}',
+            child: GestureDetector(
+              onTap: () => _tap(i),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 160),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
                   color: _active == i
-                      ? (i.isEven ? AppColors.brand : AppColors.ai)
-                      : AppColors.border,
+                      ? (i.isEven ? AppColors.brandSoft : AppColors.aiSoft)
+                      : AppColors.canvas,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: _active == i
+                        ? (i.isEven ? AppColors.brand : AppColors.ai)
+                        : AppColors.border,
+                  ),
                 ),
-              ),
-              child: Text(
-                widget.syllables[i],
-                style: style.copyWith(color: i.isEven ? AppColors.brandDark : AppColors.ai),
+                child: Text(
+                  widget.syllables[i],
+                  style: style.copyWith(color: i.isEven ? AppColors.brandDark : AppColors.ai),
+                ),
               ),
             ),
           ),
@@ -191,7 +211,7 @@ class _LearnStepState extends State<LearnStep> {
             ),
           ),
           const SizedBox(height: 22),
-          SyllableWord(syllables: w.syllables),
+          SyllableWord(syllables: w.syllables, audios: w.syllableAudio),
           const SizedBox(height: 12),
           Row(mainAxisAlignment: MainAxisAlignment.center, children: [
             if (w.phonetic != null)

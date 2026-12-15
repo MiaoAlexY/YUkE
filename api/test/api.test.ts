@@ -334,6 +334,27 @@ test('没学过不能直接完成一组', async () => {
   assert.equal(groups.groups[1].unlocked, false);
 });
 
+test('音节切片须与音节段数对齐，学生端只拿到填了的地址', async () => {
+  const bad = structuredClone(sample);
+  bad.units[0].words[0].syllableAudio = ['https://example.com/only.mp3'];
+  assert.ok(validateContent(bad).some((e) => e.includes('音节音频')));
+  const notUrl = structuredClone(sample);
+  notUrl.units[0].words[0].syllableAudio = ['com.mp3', '', ''];
+  assert.ok(validateContent(notUrl).some((e) => e.includes('http')));
+
+  const ok = structuredClone(sample);
+  ok.units[0].words[0].syllableAudio = ['https://example.com/cu.mp3', '', 'https://example.com/ous.mp3'];
+  assert.deepEqual(validateContent(ok), []);
+  const db = openDb(':memory:');
+  importContent(db, ok);
+  const app = buildApp(db, { ...config, webDir: '/nonexistent' }, () => new Date('2026-11-19T02:00:00Z'));
+  const auth = await login(app);
+  const unitId = (await app.inject({ method: 'GET', url: '/api/textbooks', headers: auth })).json()[0].units[0].id;
+  const group = (await app.inject({ method: 'GET', url: `/api/units/${unitId}/groups/0`, headers: auth })).json();
+  assert.deepEqual(group.words[0].syllableAudio, ['https://example.com/cu.mp3', '', 'https://example.com/ous.mp3']);
+  assert.equal(group.words[1].syllableAudio, undefined);
+});
+
 test('重新导入去掉课文后只下架，说明仍须标明原创', async () => {
   const db = openDb(':memory:');
   importContent(db, sample);

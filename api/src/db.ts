@@ -37,6 +37,7 @@ CREATE TABLE IF NOT EXISTS word (
   example_en TEXT,
   example_cn TEXT,
   image_url TEXT,
+  syllable_audio TEXT,                   -- JSON 数组，与音节一一对应；空字符串表示该段用系统 TTS
   archived INTEGER NOT NULL DEFAULT 0    -- 0 在用，1 下架。重新导入不物理删除
 );
 CREATE INDEX IF NOT EXISTS idx_word_unit ON word(unit_id, seq);
@@ -227,6 +228,10 @@ function migrate(db: DB) {
     db.exec("ALTER TABLE app_user ADD COLUMN plan_tier TEXT NOT NULL DEFAULT 'standard'");
   }
   ensureArchivedColumns(db);
+  const wordCols = db.prepare('PRAGMA table_info(word)').all() as { name: string }[];
+  if (wordCols.length && !wordCols.some((c) => c.name === 'syllable_audio')) {
+    db.exec('ALTER TABLE word ADD COLUMN syllable_audio TEXT');
+  }
 }
 
 export function openDb(path: string): DB {

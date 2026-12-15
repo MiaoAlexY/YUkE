@@ -76,12 +76,16 @@ class UnitGroups {
 
 class Word {
   Word({required this.id, required this.headword, this.phonetic, this.pos, required this.meaning,
-      required this.syllables, this.exampleEn, this.exampleCn, this.image, required this.choices,
-      this.headwordChoices = const []});
+      required this.syllables, this.syllableAudio = const [], this.exampleEn, this.exampleCn, this.image,
+      required this.choices, this.headwordChoices = const []});
   final int id;
   final String headword, meaning;
   final String? phonetic, pos, exampleEn, exampleCn, image;
-  final List<String> syllables, choices;
+  final List<String> syllables;
+
+  /// 与音节对齐。空字符串表示这一段没有教研切片，用系统 TTS。
+  final List<String> syllableAudio;
+  final List<String> choices;
 
   /// 看义选英的四个单词选项。主路径不用
   final List<String> headwordChoices;
@@ -93,6 +97,7 @@ class Word {
         pos: j['pos'] as String?,
         meaning: j['meaning'] as String,
         syllables: (j['syllables'] as List).cast<String>(),
+        syllableAudio: (j['syllableAudio'] as List?)?.map((e) => e.toString()).toList() ?? const [],
         exampleEn: j['exampleEn'] as String?,
         exampleCn: j['exampleCn'] as String?,
         image: j['image'] as String?,
