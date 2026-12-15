@@ -4,6 +4,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../follow_score.dart';
+import '../theme.dart';
 import '../voice.dart';
 import '../widgets.dart';
 import 'exercises.dart';
@@ -127,41 +128,128 @@ class _FollowBoxState extends State<FollowBox> {
 
   @override
   Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    final scoreColor = _score == null
+        ? AppColors.brand
+        : _score!.overall >= 85
+            ? AppColors.success
+            : _score!.overall >= 60
+                ? AppColors.amber
+                : AppColors.danger;
+
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Text(widget.title, style: const TextStyle(fontSize: 18), textAlign: TextAlign.center),
-      const SizedBox(height: 8),
-      const Text('先听标准发音，再试着说一遍。录音只留在这台设备上。', textAlign: TextAlign.center),
-      const SizedBox(height: 16),
-      if (widget.headline != null)
-        Text(widget.headline!, style: Theme.of(context).textTheme.headlineMedium, textAlign: TextAlign.center),
-      Align(child: SpeakButton(text: widget.speakText, size: 40)),
-      const SizedBox(height: 12),
-      if (_blocked)
-        const Padding(
-          padding: EdgeInsets.only(bottom: 12),
-          child: Text('麦克风不可用（没有授权，或这台设备没有麦克风）。可以先听标准发音，再继续。', textAlign: TextAlign.center),
-        ),
-      FilledButton.tonal(
-        onPressed: (_starting || _continuing) ? null : _toggle,
-        child: Text(_recording ? '停止录音' : '开始录音'),
+      SurfaceCard(
+        padding: const EdgeInsets.all(22),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Text(
+            widget.title,
+            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: AppColors.ink),
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 6),
+          Text(
+            '先听标准发音，再试着说一遍。录音只留在这台设备上。',
+            style: text.bodySmall?.copyWith(color: AppColors.inkSecondary),
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 18),
+          if (widget.headline != null) ...[
+            Text(
+              widget.headline!,
+              style: TextStyle(
+                fontSize: isTablet(context) ? 48 : 36,
+                fontWeight: FontWeight.w700,
+                color: AppColors.ink,
+              ),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 12),
+          ],
+          Center(child: SpeakButton(text: widget.speakText, size: 34)),
+          const SizedBox(height: 20),
+          if (_blocked)
+            Container(
+              margin: const EdgeInsets.only(bottom: 14),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: AppColors.amberSoft,
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: const Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Icon(Icons.mic_off_rounded, color: AppColors.amberInk, size: 20),
+                SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    '麦克风不可用（没有授权，或这台设备没有麦克风）。可以先听标准发音，再继续。',
+                    style: TextStyle(color: AppColors.amberInk, fontSize: 13.5, height: 1.45),
+                  ),
+                ),
+              ]),
+            ),
+          FilledButton.tonalIcon(
+            style: FilledButton.styleFrom(
+              backgroundColor: _recording ? AppColors.danger : AppColors.brandSoft,
+              foregroundColor: _recording ? Colors.white : AppColors.brandDark,
+              minimumSize: const Size.fromHeight(56),
+            ),
+            onPressed: (_starting || _continuing) ? null : _toggle,
+            icon: Icon(_recording ? Icons.stop_rounded : Icons.mic_rounded, size: 24),
+            label: Text(_recording ? '停止录音' : '开始录音'),
+          ),
+          if (_score != null) ...[
+            const SizedBox(height: 16),
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: AppColors.canvas,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: AppColors.border),
+              ),
+              child: Column(children: [
+                Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                  Container(
+                    width: 10,
+                    height: 10,
+                    decoration: BoxDecoration(color: scoreColor, shape: BoxShape.circle),
+                  ),
+                  const SizedBox(width: 8),
+                  Text('本地估算 ${_score!.overall} 分', style: text.titleLarge?.copyWith(color: scoreColor)),
+                ]),
+                const SizedBox(height: 6),
+                Text('完整度 ${_score!.completeness} · 流畅度 ${_score!.fluency}', style: text.titleSmall),
+                const SizedBox(height: 4),
+                StatusPill(label: _score!.hint, background: scoreColor.withValues(alpha: 0.14), foreground: scoreColor),
+                const SizedBox(height: 8),
+                Text('准确度暂不评估', style: text.bodySmall, textAlign: TextAlign.center),
+                Text('这是本机音量估算，不是发音准确度，也不上传录音。', style: text.bodySmall, textAlign: TextAlign.center),
+              ]),
+            ),
+          ] else if (_unscoredClip)
+            Container(
+              margin: const EdgeInsets.only(top: 14),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: AppColors.canvas,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: AppColors.border),
+              ),
+              child: const Text(
+                '这次没采到音量，暂时不打分。可以听自己的发音，或再试一次。',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 13.5, color: AppColors.inkSecondary),
+              ),
+            ),
+          if (_clip != null) ...[
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              onPressed: _playingMine ? null : _playMine,
+              icon: Icon(_playingMine ? Icons.graphic_eq_rounded : Icons.play_circle_outline_rounded),
+              label: const Text('听我的发音'),
+            ),
+          ],
+        ]),
       ),
-      if (_score != null) ...[
-        const SizedBox(height: 12),
-        Text('本地估算 ${_score!.overall} 分', style: Theme.of(context).textTheme.titleLarge, textAlign: TextAlign.center),
-        Text('完整度 ${_score!.completeness} · 流畅度 ${_score!.fluency}', textAlign: TextAlign.center),
-        const Text('准确度暂不评估', textAlign: TextAlign.center),
-        Text(_score!.hint, textAlign: TextAlign.center),
-        const Text('这是本机音量估算，不是发音准确度，也不上传录音。', textAlign: TextAlign.center),
-      ] else if (_unscoredClip)
-        const Padding(
-          padding: EdgeInsets.only(top: 12),
-          child: Text('这次没采到音量，暂时不打分。可以听自己的发音，或再试一次。', textAlign: TextAlign.center),
-        ),
-      if (_clip != null) ...[
-        const SizedBox(height: 8),
-        OutlinedButton(onPressed: _playingMine ? null : _playMine, child: const Text('听我的发音')),
-      ],
-      const SizedBox(height: 16),
+      const SizedBox(height: 18),
       FilledButton(onPressed: _continuing ? null : _continue, child: Text(widget.continueLabel)),
     ]);
   }

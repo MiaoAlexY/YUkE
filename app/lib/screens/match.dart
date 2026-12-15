@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../models.dart';
 import '../practice_rules.dart';
+import '../theme.dart';
 import '../widgets.dart';
 
 class _Card {
@@ -150,15 +151,17 @@ class _MatchScreenState extends State<MatchScreen> {
           if (!snap.hasData) return const Center(child: CircularProgressIndicator());
           if (_words.isEmpty) return const Center(child: Text('本组没有单词'));
           if (_saveFailed && !_done) {
-            return PageBody(
-              maxWidth: 480,
-              child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                const Text('结果没有保存', style: TextStyle(fontSize: 22), textAlign: TextAlign.center),
-                const SizedBox(height: 12),
-                const Text('网络没有连上，这一次还不算完成。', textAlign: TextAlign.center),
-                const SizedBox(height: 24),
+            return CelebrationHero(
+              icon: Icons.cloud_off_rounded,
+              iconColor: AppColors.danger,
+              haloColor: AppColors.dangerSoft,
+              title: '结果没有保存',
+              subtitleWidgets: const [
+                Text('网络没有连上，这一次还不算完成。', textAlign: TextAlign.center),
+              ],
+              actions: [
                 FilledButton(onPressed: _finishing ? null : _finish, child: const Text('重新提交')),
-              ]),
+              ],
             );
           }
           return Confetti(key: _confetti, child: _done ? _summary() : _boardView());
@@ -169,58 +172,98 @@ class _MatchScreenState extends State<MatchScreen> {
 
   Widget _summary() {
     final text = Theme.of(context).textTheme;
-    return PageBody(
-      maxWidth: 480,
-      child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        const Icon(Icons.celebration, size: 72, color: Colors.amber),
-        const SizedBox(height: 16),
-        Text('本组消消乐完成', style: text.headlineMedium, textAlign: TextAlign.center),
-        const SizedBox(height: 8),
-        Text('消除 ${_words.length} 个词', style: text.titleMedium, textAlign: TextAlign.center),
-        Text('点错 $_wrong 次', style: text.titleMedium, textAlign: TextAlign.center),
-        const SizedBox(height: 32),
+    return CelebrationHero(
+      icon: Icons.celebration_rounded,
+      iconColor: AppColors.amber,
+      haloColor: AppColors.amberSoft,
+      title: '本组消消乐完成',
+      subtitleWidgets: [
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          decoration: BoxDecoration(
+            color: AppColors.canvas,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: AppColors.border),
+          ),
+          child: Column(children: [
+            Text('消除 ${_words.length} 个词', style: text.titleMedium, textAlign: TextAlign.center),
+            const SizedBox(height: 4),
+            Text('点错 $_wrong 次', style: text.bodyMedium, textAlign: TextAlign.center),
+          ]),
+        ),
+      ],
+      actions: [
         FilledButton(onPressed: () => Navigator.of(context).pop(), child: const Text('返回')),
-      ]),
+      ],
     );
   }
 
   Widget _boardView() {
     final cols = isTablet(context) ? 4 : 3;
-    return Column(children: [
-      Padding(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-        child: Text('第 ${_board + 1}/${_boards.length} 局 · 点英文和对应的中文',
-            style: Theme.of(context).textTheme.titleMedium, textAlign: TextAlign.center),
-      ),
-      if (_finishing) const LinearProgressIndicator(),
-      Expanded(
-        child: GridView.count(
-          padding: const EdgeInsets.all(12),
-          crossAxisCount: cols,
-          mainAxisSpacing: 8,
-          crossAxisSpacing: 8,
-          childAspectRatio: 1.5,
-          children: [
-            for (var i = 0; i < _cards.length; i++)
-              _gone.contains(i)
-                  ? const SizedBox.shrink()
-                  : _MatchCard(
-                      key: ValueKey('$_board-$i'),
-                      label: _cards[i].label,
-                      selected: _selected == i,
-                      shakeGen: _shaking.contains(i) ? _shakeGen : 0,
-                      onTap: () => _tap(i),
-                    ),
-          ],
+    return PageBody(
+      maxWidth: 880,
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+      child: Column(children: [
+        SurfaceCard(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          shadow: false,
+          child: Row(children: [
+            Expanded(
+              child: Text(
+                '第 ${_board + 1}/${_boards.length} 局 · 点英文和对应的中文',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+            ),
+            if (_wrong > 0)
+              StatusPill(
+                label: '错 $_wrong',
+                background: AppColors.dangerSoft,
+                foreground: AppColors.danger,
+              ),
+          ]),
         ),
-      ),
-    ]);
+        if (_finishing) ...[
+          const SizedBox(height: 8),
+          const LinearProgressIndicator(),
+        ],
+        const SizedBox(height: 14),
+        Expanded(
+          child: GridView.count(
+            crossAxisCount: cols,
+            mainAxisSpacing: 10,
+            crossAxisSpacing: 10,
+            childAspectRatio: isTablet(context) ? 1.6 : 1.35,
+            children: [
+              for (var i = 0; i < _cards.length; i++)
+                _gone.contains(i)
+                    ? const SizedBox.shrink()
+                    : _MatchCard(
+                        key: ValueKey('$_board-$i'),
+                        label: _cards[i].label,
+                        english: _cards[i].english,
+                        selected: _selected == i,
+                        shakeGen: _shaking.contains(i) ? _shakeGen : 0,
+                        onTap: () => _tap(i),
+                      ),
+            ],
+          ),
+        ),
+      ]),
+    );
   }
 }
 
 class _MatchCard extends StatefulWidget {
-  const _MatchCard({super.key, required this.label, required this.selected, required this.shakeGen, required this.onTap});
+  const _MatchCard({
+    super.key,
+    required this.label,
+    required this.english,
+    required this.selected,
+    required this.shakeGen,
+    required this.onTap,
+  });
   final String label;
+  final bool english;
   final bool selected;
   final int shakeGen;
   final VoidCallback onTap;
@@ -246,24 +289,49 @@ class _MatchCardState extends State<_MatchCard> with SingleTickerProviderStateMi
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final bg = widget.selected
+        ? AppColors.brand
+        : widget.english
+            ? AppColors.surface
+            : const Color(0xFFF9FBFA);
+    final border = widget.selected
+        ? AppColors.brandDark
+        : widget.english
+            ? AppColors.brandBorder
+            : AppColors.border;
+    final fg = widget.selected ? Colors.white : AppColors.ink;
+
     return AnimatedBuilder(
       animation: _shake,
       builder: (context, child) {
         final dx = sin(_shake.value * pi * 4) * 8 * (1 - _shake.value);
         return Transform.translate(offset: Offset(dx, 0), child: child);
       },
-      child: Material(
-        color: widget.selected ? scheme.primaryContainer : scheme.surfaceContainerHighest,
-        borderRadius: BorderRadius.circular(12),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(12),
-          onTap: widget.onTap,
-          child: Center(
-            child: Padding(
-              padding: const EdgeInsets.all(6),
-              child: Text(widget.label, textAlign: TextAlign.center, maxLines: 3, overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 140),
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: border, width: widget.selected ? 2 : 1.2),
+          boxShadow: widget.selected ? const [AppColors.brandGlow] : const [AppColors.cardShadow],
+        ),
+        child: Material(
+          color: Colors.transparent,
+          borderRadius: BorderRadius.circular(16),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(16),
+            onTap: widget.onTap,
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.all(10),
+                child: Text(
+                  widget.label,
+                  textAlign: TextAlign.center,
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: fg, height: 1.3),
+                ),
+              ),
             ),
           ),
         ),

@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../models.dart';
 import '../speech.dart';
+import '../theme.dart';
 import '../widgets.dart';
 
 class HighlightScreen extends StatefulWidget {
@@ -66,27 +67,72 @@ class _HighlightScreenState extends State<HighlightScreen> {
   Widget _body(HighlightSet set) {
     final text = Theme.of(context).textTheme;
     if (set.passages.isEmpty) {
-      return PageBody(child: Text('${set.notice}\n\n这一组在课文里还没有标注。'));
+      return PageBody(
+        child: SurfaceCard(
+          padding: const EdgeInsets.all(24),
+          child: Text('${set.notice}\n\n这一组在课文里还没有标注。'),
+        ),
+      );
     }
     return PageBody(
       child: ListView(children: [
-        Text(set.notice, style: text.bodyMedium),
-        if (_picked != null) ...[
-          const SizedBox(height: 12),
-          Card(
-            child: ListTile(
-              title: Text(_picked!.form == _picked!.headword ? _picked!.headword : '${_picked!.form}（${_picked!.headword}）'),
-              subtitle: Text(_picked!.meaning),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          decoration: BoxDecoration(
+            color: AppColors.surfaceMuted,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: AppColors.border),
+          ),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Padding(
+              padding: EdgeInsets.only(top: 2),
+              child: Icon(Icons.highlight_rounded, size: 17, color: AppColors.brandDark),
             ),
+            const SizedBox(width: 8),
+            Expanded(child: Text(set.notice, style: text.bodySmall?.copyWith(color: AppColors.inkSecondary))),
+          ]),
+        ),
+        if (_picked != null) ...[
+          const SizedBox(height: 14),
+          SurfaceCard(
+            color: AppColors.brandSoft,
+            borderColor: AppColors.brand,
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+            child: Row(children: [
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(
+                    _picked!.form == _picked!.headword ? _picked!.headword : '${_picked!.form}（${_picked!.headword}）',
+                    style: text.titleLarge?.copyWith(color: AppColors.brandDark),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(_picked!.meaning, style: text.bodyLarge?.copyWith(color: AppColors.ink)),
+                ]),
+              ),
+              IconButton(
+                onPressed: () => _speech?.speak(_picked!.headword),
+                icon: const Icon(Icons.volume_up_rounded, color: AppColors.brandDark),
+                tooltip: '发音',
+              ),
+            ]),
           ),
         ],
         for (final p in set.passages) ...[
-          const SizedBox(height: 16),
-          Text(p.title, style: text.titleLarge),
-          if (p.note != null) Text(p.note!, style: text.titleSmall),
+          const SizedBox(height: 20),
+          Text(p.title, style: text.headlineSmall),
+          if (p.note != null) ...[
+            const SizedBox(height: 4),
+            Text(p.note!, style: text.bodySmall?.copyWith(color: AppColors.inkSecondary)),
+          ],
+          const SizedBox(height: 10),
           for (final line in p.lines) ...[
-            const SizedBox(height: 8),
-            _Line(line: line, onMark: _pick, onSpeak: () => _speech?.speak(line.en)),
+            _Line(
+              line: line,
+              pickedWordId: _picked?.wordId,
+              onMark: _pick,
+              onSpeak: () => _speech?.speak(line.en),
+            ),
+            const SizedBox(height: 10),
           ],
         ],
       ]),
@@ -95,40 +141,68 @@ class _HighlightScreenState extends State<HighlightScreen> {
 }
 
 class _Line extends StatelessWidget {
-  const _Line({required this.line, required this.onMark, required this.onSpeak});
+  const _Line({required this.line, required this.pickedWordId, required this.onMark, required this.onSpeak});
   final HighlightLine line;
+  final int? pickedWordId;
   final void Function(PassageMark) onMark;
   final VoidCallback onSpeak;
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     final marks = [...line.marks]..sort((a, b) => a.start.compareTo(b.start));
     final spans = <InlineSpan>[];
     var i = 0;
     for (final m in marks) {
       if (m.start > i) spans.add(TextSpan(text: line.en.substring(i, m.start)));
+      final active = pickedWordId == m.wordId;
       spans.add(WidgetSpan(
         alignment: PlaceholderAlignment.baseline,
         baseline: TextBaseline.alphabetic,
-        child: InkWell(
-          onTap: () => onMark(m),
-          child: Text(m.form, style: TextStyle(fontSize: 20, height: 1.4, fontWeight: FontWeight.bold, backgroundColor: scheme.secondaryContainer, color: scheme.onSecondaryContainer)),
+        child: Material(
+          color: active ? AppColors.brand : AppColors.amberSoft,
+          borderRadius: BorderRadius.circular(7),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(7),
+            onTap: () => onMark(m),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+              child: Text(
+                m.form,
+                style: TextStyle(
+                  fontSize: 20,
+                  height: 1.35,
+                  fontWeight: FontWeight.w700,
+                  color: active ? Colors.white : AppColors.amberInk,
+                ),
+              ),
+            ),
+          ),
         ),
       ));
       i = m.end;
     }
     if (i < line.en.length) spans.add(TextSpan(text: line.en.substring(i)));
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text.rich(TextSpan(style: const TextStyle(fontSize: 20, height: 1.4), children: spans)),
-          const SizedBox(height: 8),
-          Text(line.cn),
-          Align(alignment: Alignment.centerLeft, child: TextButton(onPressed: onSpeak, child: const Text('听这句'))),
-        ]),
-      ),
+    return SurfaceCard(
+      padding: const EdgeInsets.all(18),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text.rich(TextSpan(style: const TextStyle(fontSize: 20, height: 1.55, color: AppColors.ink), children: spans)),
+        const SizedBox(height: 8),
+        Text(line.cn, style: Theme.of(context).textTheme.bodyMedium),
+        const SizedBox(height: 6),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            style: TextButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              minimumSize: Size.zero,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            onPressed: onSpeak,
+            icon: const Icon(Icons.volume_up_rounded, size: 18),
+            label: const Text('听这句'),
+          ),
+        ),
+      ]),
     );
   }
 }

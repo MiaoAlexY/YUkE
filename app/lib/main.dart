@@ -5,10 +5,12 @@ import 'device_voice.dart';
 import 'screens/home.dart';
 import 'screens/login.dart';
 import 'speech.dart';
+import 'theme.dart';
 import 'voice.dart';
 import 'widgets.dart';
 
 void main() {
+  WidgetsFlutterBinding.ensureInitialized();
   runApp(KeyuApp(api: Api(), speech: Speech(), voice: DeviceVoice()));
 }
 
@@ -27,7 +29,6 @@ class _KeyuAppState extends State<KeyuApp> {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = ColorScheme.fromSeed(seedColor: const Color(0xFF2E9E8F));
     return AppScope(
       api: widget.api,
       speech: widget.speech,
@@ -35,26 +36,23 @@ class _KeyuAppState extends State<KeyuApp> {
       child: MaterialApp(
         title: '课屿',
         debugShowCheckedModeBanner: false,
-        theme: ThemeData(
-          colorScheme: scheme,
-          useMaterial3: true,
-          // 内置字体：英文与音标用 NotoSans，中文回退到 NotoSansSC
-          fontFamily: 'NotoSans',
-          fontFamilyFallback: const ['NotoSansSC'],
-          // 平板与儿童使用：放大触控热区
-          materialTapTargetSize: MaterialTapTargetSize.padded,
-          filledButtonTheme: FilledButtonThemeData(
-            style: FilledButton.styleFrom(minimumSize: const Size(120, 52), textStyle: const TextStyle(fontSize: 18)),
-          ),
-          outlinedButtonTheme: OutlinedButtonThemeData(
-            style: OutlinedButton.styleFrom(minimumSize: const Size(64, 52), textStyle: const TextStyle(fontSize: 18)),
-          ),
-        ),
+        theme: AppTheme.light(),
         home: FutureBuilder<void>(
           future: _restore,
           builder: (context, snap) {
             if (snap.connectionState != ConnectionState.done) {
-              return const Scaffold(body: Center(child: CircularProgressIndicator()));
+              return const Scaffold(
+                body: Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      BrandLogo(size: 64),
+                      SizedBox(height: 16),
+                      SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2.5)),
+                    ],
+                  ),
+                ),
+              );
             }
             return widget.api.loggedIn ? const HomeScreen() : const LoginScreen();
           },

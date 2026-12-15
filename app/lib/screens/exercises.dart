@@ -7,28 +7,38 @@ import 'dart:math';
 import 'package:material_ui/material_ui.dart';
 
 import '../models.dart';
+import '../theme.dart';
 import '../widgets.dart';
 
 const _gap = SizedBox(height: 16);
 
 TextStyle _wordStyle(BuildContext context) => TextStyle(
-      fontSize: isTablet(context) ? 56 : 40,
-      fontWeight: FontWeight.w600,
-      color: Theme.of(context).colorScheme.onSurface,
+      fontSize: isTablet(context) ? 54 : 38,
+      fontWeight: FontWeight.w700,
+      letterSpacing: 0.4,
+      color: AppColors.ink,
     );
 
 /// 发音按钮
 class SpeakButton extends StatelessWidget {
-  const SpeakButton({super.key, required this.text, this.size = 32});
+  const SpeakButton({super.key, required this.text, this.size = 28});
   final String text;
   final double size;
 
   @override
-  Widget build(BuildContext context) => IconButton.filledTonal(
-        iconSize: size,
-        tooltip: '发音',
-        icon: const Icon(Icons.volume_up),
-        onPressed: () => AppScope.of(context).speech.speak(text),
+  Widget build(BuildContext context) => Container(
+        decoration: BoxDecoration(
+          color: AppColors.brandSoft,
+          shape: BoxShape.circle,
+          border: Border.all(color: AppColors.brandBorder),
+        ),
+        child: IconButton(
+          iconSize: size,
+          color: AppColors.brandDark,
+          tooltip: '发音',
+          icon: const Icon(Icons.volume_up_rounded),
+          onPressed: () => AppScope.of(context).speech.speak(text),
+        ),
       );
 }
 
@@ -41,19 +51,45 @@ class _Feedback extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = correct ? Colors.green : Colors.red;
+    final color = correct ? AppColors.success : AppColors.danger;
+    final bg = correct ? AppColors.successSoft : AppColors.dangerSoft;
+    final border = correct ? AppColors.successBorder : AppColors.dangerBorder;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Container(
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(color: color.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(12)),
-        child: Row(children: [
-          Icon(correct ? Icons.check_circle : Icons.cancel, color: color),
-          const SizedBox(width: 10),
-          Expanded(child: Text(detail ?? (correct ? '答对了！' : '再记一记'), style: const TextStyle(fontSize: 17))),
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: border),
+        ),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Container(
+            width: 30,
+            height: 30,
+            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+            child: Icon(correct ? Icons.check_rounded : Icons.close_rounded, color: Colors.white, size: 19),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.only(top: 3),
+              child: Text(
+                detail ?? (correct ? '答对了！' : '再记一记'),
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: AppColors.ink, height: 1.45),
+              ),
+            ),
+          ),
         ]),
       ),
-      const SizedBox(height: 12),
-      FilledButton(autofocus: true, onPressed: onNext, child: const Text('继续')),
+      const SizedBox(height: 14),
+      FilledButton(
+        autofocus: true,
+        style: FilledButton.styleFrom(
+          backgroundColor: correct ? AppColors.success : AppColors.brand,
+        ),
+        onPressed: onNext,
+        child: const Text('继续'),
+      ),
     ]);
   }
 }
@@ -73,23 +109,43 @@ class _SyllableWordState extends State<SyllableWord> {
   @override
   Widget build(BuildContext context) {
     final style = _wordStyle(context);
-    final scheme = Theme.of(context).colorScheme;
-    return Wrap(alignment: WrapAlignment.center, crossAxisAlignment: WrapCrossAlignment.center, children: [
-      for (var i = 0; i < widget.syllables.length; i++) ...[
-        if (i > 0) Text('·', style: style.copyWith(color: scheme.outlineVariant)),
-        GestureDetector(
-          onTap: () => setState(() => _active = _active == i ? null : i),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 4),
-            decoration: BoxDecoration(
-              color: _active == i ? scheme.primaryContainer : null,
-              borderRadius: BorderRadius.circular(8),
+    return Wrap(
+      alignment: WrapAlignment.center,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 4,
+      runSpacing: 6,
+      children: [
+        for (var i = 0; i < widget.syllables.length; i++) ...[
+          if (i > 0)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 2),
+              child: Text('·', style: style.copyWith(color: AppColors.inkMuted, fontWeight: FontWeight.w400)),
             ),
-            child: Text(widget.syllables[i], style: style.copyWith(color: i.isEven ? scheme.primary : scheme.tertiary)),
+          GestureDetector(
+            onTap: () => setState(() => _active = _active == i ? null : i),
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 160),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              decoration: BoxDecoration(
+                color: _active == i
+                    ? (i.isEven ? AppColors.brandSoft : AppColors.aiSoft)
+                    : AppColors.canvas,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: _active == i
+                      ? (i.isEven ? AppColors.brand : AppColors.ai)
+                      : AppColors.border,
+                ),
+              ),
+              child: Text(
+                widget.syllables[i],
+                style: style.copyWith(color: i.isEven ? AppColors.brandDark : AppColors.ai),
+              ),
+            ),
           ),
-        ),
+        ],
       ],
-    ]);
+    );
   }
 }
 
@@ -118,41 +174,89 @@ class _LearnStepState extends State<LearnStep> {
     final text = Theme.of(context).textTheme;
     final speech = AppScope.of(context).speech;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      // 图文点读：点图片发音
-      GestureDetector(
-        onTap: () => speech.speak(w.headword),
-        child: AspectRatio(
-          aspectRatio: isTablet(context) ? 2.4 : 1.8,
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(16),
-            child: w.image != null
-                ? Image.network(w.image!, fit: BoxFit.cover, errorBuilder: (_, _, _) => _ImagePlaceholder(w.headword))
-                : _ImagePlaceholder(w.headword),
+      SurfaceCard(
+        padding: const EdgeInsets.all(20),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          // 图文点读：点图片发音
+          GestureDetector(
+            onTap: () => speech.speak(w.headword),
+            child: AspectRatio(
+              aspectRatio: isTablet(context) ? 2.5 : 1.9,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(16),
+                child: w.image != null
+                    ? Image.network(w.image!, fit: BoxFit.cover, errorBuilder: (_, _, _) => _ImagePlaceholder(w.headword))
+                    : _ImagePlaceholder(w.headword),
+              ),
+            ),
           ),
-        ),
+          const SizedBox(height: 22),
+          SyllableWord(syllables: w.syllables),
+          const SizedBox(height: 12),
+          Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+            if (w.phonetic != null)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                decoration: BoxDecoration(
+                  color: AppColors.canvas,
+                  borderRadius: BorderRadius.circular(99),
+                  border: Border.all(color: AppColors.border),
+                ),
+                child: Text(
+                  w.phonetic!,
+                  style: text.titleMedium?.copyWith(color: AppColors.inkSecondary, fontWeight: FontWeight.w500),
+                ),
+              ),
+            const SizedBox(width: 10),
+            SpeakButton(text: w.headword),
+          ]),
+          const SizedBox(height: 16),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            decoration: BoxDecoration(
+              color: AppColors.brandSoft.withValues(alpha: 0.65),
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Text(
+              '${w.pos ?? ''} ${w.meaning}'.trim(),
+              style: text.headlineSmall?.copyWith(color: AppColors.ink),
+              textAlign: TextAlign.center,
+            ),
+          ),
+        ]),
       ),
-      _gap,
-      SyllableWord(syllables: w.syllables),
-      const SizedBox(height: 4),
-      Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-        if (w.phonetic != null) Text(w.phonetic!, style: text.titleLarge),
-        const SizedBox(width: 8),
-        SpeakButton(text: w.headword),
-      ]),
-      const SizedBox(height: 8),
-      Text('${w.pos ?? ''} ${w.meaning}', style: text.headlineSmall, textAlign: TextAlign.center),
       if (w.exampleEn != null) ...[
-        _gap,
-        Card(
-          child: ListTile(
-            title: Text(w.exampleEn!, style: const TextStyle(fontSize: 18)),
-            subtitle: w.exampleCn != null ? Text(w.exampleCn!) : null,
-            trailing: SpeakButton(text: w.exampleEn!, size: 24),
-          ),
+        const SizedBox(height: 14),
+        SurfaceCard(
+          padding: const EdgeInsets.all(16),
+          shadow: false,
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Container(
+              width: 4,
+              height: 44,
+              margin: const EdgeInsets.only(top: 2, right: 12),
+              decoration: BoxDecoration(color: AppColors.brand, borderRadius: BorderRadius.circular(99)),
+            ),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(w.exampleEn!, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: AppColors.ink, height: 1.45)),
+                if (w.exampleCn != null) ...[
+                  const SizedBox(height: 4),
+                  Text(w.exampleCn!, style: text.bodyMedium),
+                ],
+              ]),
+            ),
+            const SizedBox(width: 8),
+            SpeakButton(text: w.exampleEn!, size: 22),
+          ]),
         ),
       ],
-      const SizedBox(height: 24),
-      FilledButton(onPressed: widget.onDone, child: const Text('记住了，去练习')),
+      const SizedBox(height: 22),
+      FilledButton.icon(
+        onPressed: widget.onDone,
+        icon: const Icon(Icons.arrow_forward_rounded),
+        label: const Text('记住了，去练习'),
+      ),
     ]);
   }
 }
@@ -163,15 +267,49 @@ class _ImagePlaceholder extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final initial = word.trim().isEmpty ? 'A' : word.trim()[0].toUpperCase();
     return Container(
-      color: scheme.secondaryContainer,
-      alignment: Alignment.center,
-      child: Column(mainAxisSize: MainAxisSize.min, children: [
-        Icon(Icons.image_outlined, size: 48, color: scheme.onSecondaryContainer),
-        const SizedBox(height: 4),
-        Text('配图待教研提供 · 点击发音', style: TextStyle(color: scheme.onSecondaryContainer)),
-      ]),
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFFE5F6F4), Color(0xFFD8EFEF), Color(0xFFEEF1FE)],
+        ),
+      ),
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          Positioned(
+            right: -18,
+            bottom: -24,
+            child: Text(
+              initial,
+              style: TextStyle(
+                fontSize: 132,
+                fontWeight: FontWeight.w700,
+                color: AppColors.brand.withValues(alpha: 0.09),
+              ),
+            ),
+          ),
+          Column(mainAxisSize: MainAxisSize.min, children: [
+            Container(
+              width: 56,
+              height: 56,
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.85),
+                shape: BoxShape.circle,
+                boxShadow: const [AppColors.cardShadow],
+              ),
+              child: const Icon(Icons.volume_up_rounded, size: 28, color: AppColors.brand),
+            ),
+            const SizedBox(height: 10),
+            const Text(
+              '配图待教研提供 · 点击发音',
+              style: TextStyle(color: AppColors.brandDark, fontWeight: FontWeight.w600, fontSize: 13.5),
+            ),
+          ]),
+        ],
+      ),
     );
   }
 }
@@ -201,29 +339,66 @@ class _ChooseStepState extends State<ChooseStep> {
     final answered = _gaveUp || _picked != null;
     final correct = !_gaveUp && _picked == answer;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Text(askEn ? '选出正确的英文单词' : '选出正确的中文意思', style: const TextStyle(fontSize: 18), textAlign: TextAlign.center),
-      _gap,
-      if (askEn)
-        Text('${w.pos ?? ''} ${w.meaning}'.trim(), style: Theme.of(context).textTheme.headlineSmall, textAlign: TextAlign.center)
-      else
-        Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-          Flexible(child: Text(w.headword, style: _wordStyle(context))),
-          const SizedBox(width: 8),
-          SpeakButton(text: w.headword),
+      SurfaceCard(
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+        child: Column(children: [
+          Text(
+            askEn ? '选出正确的英文单词' : '选出正确的中文意思',
+            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: AppColors.inkSecondary),
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 16),
+          if (askEn)
+            Text(
+              '${w.pos ?? ''} ${w.meaning}'.trim(),
+              style: Theme.of(context).textTheme.headlineMedium,
+              textAlign: TextAlign.center,
+            )
+          else
+            Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+              Flexible(child: Text(w.headword, style: _wordStyle(context), textAlign: TextAlign.center)),
+              const SizedBox(width: 12),
+              SpeakButton(text: w.headword),
+            ]),
         ]),
+      ),
       _gap,
       for (final c in options)
         Padding(
-          padding: const EdgeInsets.symmetric(vertical: 6),
+          padding: const EdgeInsets.only(bottom: 10),
           child: OutlinedButton(
             style: OutlinedButton.styleFrom(
+              minimumSize: const Size.fromHeight(58),
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
               backgroundColor: !answered
-                  ? null
+                  ? AppColors.surface
                   : c == answer
-                      ? Colors.green.withValues(alpha: 0.15)
+                      ? AppColors.successSoft
                       : c == _picked
-                          ? Colors.red.withValues(alpha: 0.15)
-                          : null,
+                          ? AppColors.dangerSoft
+                          : AppColors.surface,
+              foregroundColor: !answered
+                  ? AppColors.ink
+                  : c == answer
+                      ? AppColors.success
+                      : c == _picked
+                          ? AppColors.danger
+                          : AppColors.inkMuted,
+              disabledForegroundColor: c == answer
+                  ? AppColors.success
+                  : c == _picked
+                      ? AppColors.danger
+                      : AppColors.inkMuted,
+              side: BorderSide(
+                width: answered && (c == answer || c == _picked) ? 1.8 : 1.2,
+                color: !answered
+                    ? AppColors.border
+                    : c == answer
+                        ? AppColors.success
+                        : c == _picked
+                            ? AppColors.danger
+                            : AppColors.border,
+              ),
             ),
             onPressed: answered
                 ? null
@@ -231,12 +406,12 @@ class _ChooseStepState extends State<ChooseStep> {
                     setState(() => _picked = c);
                     if (c != answer) AppScope.of(context).api.reportMistake(w.id);
                   },
-            child: Text(c),
+            child: Text(c, textAlign: TextAlign.center),
           ),
         ),
       if (widget.allowGiveUp && !answered) ...[
-        _gap,
-        OutlinedButton(
+        const SizedBox(height: 4),
+        TextButton(
           onPressed: () {
             AppScope.of(context).api.reportMistake(w.id);
             setState(() => _gaveUp = true);
@@ -245,7 +420,7 @@ class _ChooseStepState extends State<ChooseStep> {
         ),
       ],
       if (answered) ...[
-        _gap,
+        const SizedBox(height: 8),
         _Feedback(correct: correct, detail: correct ? null : '正确答案：$answer', onNext: () => widget.onDone(correct)),
       ],
     ]);
@@ -325,47 +500,85 @@ class _TileStepState extends State<TileStep> {
   @override
   Widget build(BuildContext context) {
     final syll = widget.mode == TileMode.syllables;
-    final tileFont = isTablet(context) ? 30.0 : 24.0;
+    final tileFont = isTablet(context) ? 28.0 : 22.0;
+    final built = _built();
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Text(syll ? '听发音，按顺序点出音节' : '听发音，用字母块拼出单词', style: const TextStyle(fontSize: 18), textAlign: TextAlign.center),
-      _gap,
-      Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-        SpeakButton(text: widget.word.headword, size: 40),
-        const SizedBox(width: 12),
-        Text(widget.word.meaning, style: Theme.of(context).textTheme.titleLarge),
-      ]),
-      _gap,
-      // 已拼出的部分
-      Container(
-        constraints: const BoxConstraints(minHeight: 72),
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          border: Border(bottom: BorderSide(color: Theme.of(context).colorScheme.outline, width: 2)),
-        ),
-        child: Text(
-          _built(),
-          style: _wordStyle(context).copyWith(
-            color: _result == null ? null : _result! ? Colors.green : Colors.red,
+      SurfaceCard(
+        padding: const EdgeInsets.all(20),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Text(
+            syll ? '听发音，按顺序点出音节' : '听发音，用字母块拼出单词',
+            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: AppColors.inkSecondary),
+            textAlign: TextAlign.center,
           ),
-        ),
+          const SizedBox(height: 14),
+          Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+            SpeakButton(text: widget.word.headword, size: 32),
+            const SizedBox(width: 12),
+            Flexible(
+              child: Text(widget.word.meaning, style: Theme.of(context).textTheme.headlineSmall, textAlign: TextAlign.center),
+            ),
+          ]),
+          const SizedBox(height: 18),
+          // 已拼出的部分
+          Container(
+            constraints: const BoxConstraints(minHeight: 78),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: _result == null
+                  ? AppColors.canvas
+                  : _result!
+                      ? AppColors.successSoft
+                      : AppColors.dangerSoft,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(
+                width: 1.5,
+                color: _result == null
+                    ? AppColors.brandBorder
+                    : _result!
+                        ? AppColors.success
+                        : AppColors.danger,
+              ),
+            ),
+            child: Text(
+              built,
+              style: _wordStyle(context).copyWith(
+                color: _result == null ? AppColors.ink : _result! ? AppColors.success : AppColors.danger,
+              ),
+            ),
+          ),
+        ]),
       ),
-      _gap,
+      const SizedBox(height: 18),
       Wrap(alignment: WrapAlignment.center, spacing: 10, runSpacing: 10, children: [
         for (var i = 0; i < _tiles.length; i++)
           SizedBox(
-            height: tileFont * 2.2,
+            height: tileFont * 2.35,
             child: FilledButton.tonal(
+              style: FilledButton.styleFrom(
+                minimumSize: Size(syll ? 76 : 56, tileFont * 2.35),
+                padding: EdgeInsets.symmetric(horizontal: syll ? 20 : 14),
+                backgroundColor: AppColors.surface,
+                foregroundColor: AppColors.ink,
+                disabledBackgroundColor: AppColors.surfaceMuted,
+                disabledForegroundColor: AppColors.inkMuted.withValues(alpha: 0.45),
+                side: BorderSide(color: _picked.contains(i) ? Colors.transparent : AppColors.border, width: 1.2),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+              ),
               onPressed: _picked.contains(i) || _result != null ? null : () => _tap(i),
-              child: Text(_tiles[i], style: TextStyle(fontSize: tileFont)),
+              child: Text(_tiles[i], style: TextStyle(fontSize: tileFont, fontWeight: FontWeight.w700)),
             ),
           ),
       ]),
       _gap,
       if (_result == null && _picked.isNotEmpty)
-        TextButton.icon(
-          onPressed: () => setState(_picked.removeLast),
-          icon: const Icon(Icons.undo),
-          label: const Text('撤销一步'),
+        Center(
+          child: TextButton.icon(
+            onPressed: () => setState(_picked.removeLast),
+            icon: const Icon(Icons.undo_rounded),
+            label: const Text('撤销一步'),
+          ),
         ),
       if (_result != null)
         _Feedback(
@@ -434,8 +647,12 @@ class _SpellInputState extends State<SpellInput> {
         autocorrect: false,
         enableSuggestions: false,
         textAlign: TextAlign.center,
-        style: const TextStyle(fontSize: 28),
-        decoration: InputDecoration(hintText: widget.hint, border: const OutlineInputBorder()),
+        style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w700, letterSpacing: 1.0, color: AppColors.ink),
+        decoration: InputDecoration(
+          hintText: widget.hint,
+          hintStyle: const TextStyle(fontSize: 18, fontWeight: FontWeight.w400, color: AppColors.inkMuted),
+          contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 18),
+        ),
         onSubmitted: widget.enabled ? widget.onSubmit : null,
       ),
       Align(
@@ -447,13 +664,13 @@ class _SpellInputState extends State<SpellInput> {
                   if (!_spellKb) _focus.requestFocus();
                 }
               : null,
-          icon: Icon(_spellKb ? Icons.keyboard : Icons.grid_view),
+          icon: Icon(_spellKb ? Icons.keyboard_outlined : Icons.grid_view_rounded, size: 18),
           label: Text(_spellKb ? '切换系统键盘' : '切换助拼键盘'),
         ),
       ),
       if (_spellKb && widget.enabled) ...[
         SpellKeyboard(onKey: _insert, onBackspace: _backspace),
-        const SizedBox(height: 12),
+        const SizedBox(height: 14),
       ],
       FilledButton(onPressed: widget.enabled ? () => widget.onSubmit(_c.text) : null, child: const Text('提交')),
     ]);
@@ -477,13 +694,28 @@ class _WriteStepState extends State<WriteStep> {
   Widget build(BuildContext context) {
     final w = widget.word;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      const Text('写出这个单词', style: TextStyle(fontSize: 18), textAlign: TextAlign.center),
-      _gap,
-      Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-        SpeakButton(text: w.headword, size: 40),
-        const SizedBox(width: 12),
-        Flexible(child: Text('${w.pos ?? ''} ${w.meaning}', style: Theme.of(context).textTheme.headlineSmall)),
-      ]),
+      SurfaceCard(
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 22),
+        child: Column(children: [
+          const Text(
+            '写出这个单词',
+            style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: AppColors.inkSecondary),
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 14),
+          Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+            SpeakButton(text: w.headword, size: 32),
+            const SizedBox(width: 12),
+            Flexible(
+              child: Text(
+                '${w.pos ?? ''} ${w.meaning}'.trim(),
+                style: Theme.of(context).textTheme.headlineSmall,
+                textAlign: TextAlign.center,
+              ),
+            ),
+          ]),
+        ]),
+      ),
       _gap,
       SpellInput(
         enabled: _result == null,
@@ -559,67 +791,99 @@ class _SentenceStepState extends State<SentenceStep> {
   @override
   Widget build(BuildContext context) {
     final s = widget.sentence;
-    final scheme = Theme.of(context).colorScheme;
-    const big = TextStyle(fontSize: 22, height: 1.5);
+    const big = TextStyle(fontSize: 22, height: 1.55, color: AppColors.ink);
     if (!_filling) {
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        const Text('读一读课外原句', style: TextStyle(fontSize: 18), textAlign: TextAlign.center),
+        const Center(
+          child: StatusPill(label: '读一读课外原句', icon: Icons.auto_stories_rounded),
+        ),
         _gap,
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(20),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text.rich(TextSpan(style: big, children: [
-                TextSpan(text: s.before),
-                TextSpan(text: s.answer, style: TextStyle(color: scheme.primary, fontWeight: FontWeight.bold)),
-                TextSpan(text: s.after),
-              ])),
-              if (s.translation != null) ...[const SizedBox(height: 8), Text(s.translation!)],
-              Align(alignment: Alignment.centerRight, child: SpeakButton(text: s.full, size: 24)),
-            ]),
-          ),
+        SurfaceCard(
+          padding: const EdgeInsets.all(22),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text.rich(TextSpan(style: big, children: [
+              TextSpan(text: s.before),
+              TextSpan(
+                text: s.answer,
+                style: const TextStyle(
+                  color: AppColors.brandDark,
+                  fontWeight: FontWeight.w700,
+                  backgroundColor: AppColors.brandSoft,
+                ),
+              ),
+              TextSpan(text: s.after),
+            ])),
+            if (s.translation != null) ...[
+              const SizedBox(height: 12),
+              Text(s.translation!, style: Theme.of(context).textTheme.bodyLarge?.copyWith(color: AppColors.inkSecondary)),
+            ],
+            const SizedBox(height: 10),
+            Align(alignment: Alignment.centerRight, child: SpeakButton(text: s.full, size: 22)),
+          ]),
         ),
         if (s.explanation != null) ...[
+          const SizedBox(height: 14),
           if (_showExplain)
-            Card(
-              color: scheme.tertiaryContainer,
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  const Row(children: [Icon(Icons.auto_awesome), SizedBox(width: 6), Text('AI 讲解')]),
-                  const SizedBox(height: 8),
-                  Typewriter(text: s.explanation!, style: const TextStyle(fontSize: 17, height: 1.5)),
+            SurfaceCard(
+              color: AppColors.aiSoft,
+              borderColor: AppColors.aiBorder,
+              shadow: false,
+              padding: const EdgeInsets.all(18),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                const Row(children: [
+                  Icon(Icons.auto_awesome_rounded, color: AppColors.ai, size: 20),
+                  SizedBox(width: 6),
+                  Text('AI 讲解', style: TextStyle(fontWeight: FontWeight.w700, color: AppColors.ai, fontSize: 15)),
                 ]),
-              ),
+                const SizedBox(height: 10),
+                Typewriter(text: s.explanation!, style: const TextStyle(fontSize: 16.5, height: 1.55, color: AppColors.ink)),
+              ]),
             )
           else
             OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                foregroundColor: AppColors.ai,
+                side: const BorderSide(color: AppColors.aiBorder, width: 1.4),
+                backgroundColor: AppColors.aiSoft.withValues(alpha: 0.55),
+              ),
               onPressed: () => setState(() => _showExplain = true),
-              icon: const Icon(Icons.auto_awesome),
+              icon: const Icon(Icons.auto_awesome_rounded),
               label: const Text('AI 讲解'),
             ),
         ],
-        const SizedBox(height: 24),
-        FilledButton(onPressed: () => setState(() => _filling = true), child: const Text('去填空')),
+        const SizedBox(height: 22),
+        FilledButton.icon(
+          onPressed: () => setState(() => _filling = true),
+          icon: const Icon(Icons.edit_rounded, size: 20),
+          label: const Text('去填空'),
+        ),
       ]);
     }
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      const Text('把句子补完整', style: TextStyle(fontSize: 18), textAlign: TextAlign.center),
+      const Center(
+        child: StatusPill(label: '把句子补完整', icon: Icons.edit_note_rounded),
+      ),
       _gap,
-      Card(
-        child: Padding(
-          padding: const EdgeInsets.all(20),
-          child: Text.rich(TextSpan(style: big, children: [
+      SurfaceCard(
+        padding: const EdgeInsets.all(22),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text.rich(TextSpan(style: big, children: [
             TextSpan(text: s.before),
             TextSpan(
               text: _result == null ? ' ______ ' : s.answer,
-              style: TextStyle(color: _result == null ? scheme.outline : _result! ? Colors.green : Colors.red, fontWeight: FontWeight.bold),
+              style: TextStyle(
+                color: _result == null ? AppColors.brand : _result! ? AppColors.success : AppColors.danger,
+                fontWeight: FontWeight.w700,
+              ),
             ),
             TextSpan(text: s.after),
           ])),
-        ),
+          if (s.translation != null) ...[
+            const SizedBox(height: 10),
+            Text(s.translation!, style: Theme.of(context).textTheme.bodyMedium),
+          ],
+        ]),
       ),
-      if (s.translation != null) Text(s.translation!, textAlign: TextAlign.center),
       _gap,
       SpellInput(
         enabled: _result == null,
@@ -678,32 +942,65 @@ class _QuestionStepState extends State<QuestionStep> {
     final q = widget.question;
     final r = _result;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Text(q.isChoice ? '真题 · 单项选择' : '真题 · 拼写', style: const TextStyle(fontSize: 18), textAlign: TextAlign.center),
+      Center(
+        child: StatusPill(
+          label: q.isChoice ? '真题 · 单项选择' : '真题 · 拼写',
+          icon: Icons.quiz_rounded,
+          background: AppColors.amberSoft,
+          foreground: AppColors.amberInk,
+        ),
+      ),
       _gap,
-      Card(child: Padding(padding: const EdgeInsets.all(20), child: Text(q.stem, style: const TextStyle(fontSize: 22, height: 1.5)))),
+      SurfaceCard(
+        padding: const EdgeInsets.all(22),
+        child: Text(q.stem, style: const TextStyle(fontSize: 21, height: 1.55, color: AppColors.ink, fontWeight: FontWeight.w500)),
+      ),
       _gap,
       if (q.isChoice)
         for (final o in q.options ?? const <String>[])
           Padding(
-            padding: const EdgeInsets.symmetric(vertical: 6),
+            padding: const EdgeInsets.only(bottom: 10),
             child: OutlinedButton(
               style: OutlinedButton.styleFrom(
+                minimumSize: const Size.fromHeight(58),
                 backgroundColor: r == null
-                    ? null
+                    ? AppColors.surface
                     : o == r.answer
-                        ? Colors.green.withValues(alpha: 0.15)
+                        ? AppColors.successSoft
                         : o == _picked
-                            ? Colors.red.withValues(alpha: 0.15)
-                            : null,
+                            ? AppColors.dangerSoft
+                            : AppColors.surface,
+                foregroundColor: r == null
+                    ? AppColors.ink
+                    : o == r.answer
+                        ? AppColors.success
+                        : o == _picked
+                            ? AppColors.danger
+                            : AppColors.inkMuted,
+                disabledForegroundColor: o == r?.answer
+                    ? AppColors.success
+                    : o == _picked
+                        ? AppColors.danger
+                        : AppColors.inkMuted,
+                side: BorderSide(
+                  width: r != null && (o == r.answer || o == _picked) ? 1.8 : 1.2,
+                  color: r == null
+                      ? AppColors.border
+                      : o == r.answer
+                          ? AppColors.success
+                          : o == _picked
+                              ? AppColors.danger
+                              : AppColors.border,
+                ),
               ),
               onPressed: r == null && !_busy ? () => _submit(o) : null,
-              child: Text(o),
+              child: Text(o, textAlign: TextAlign.center),
             ),
           )
       else
         SpellInput(enabled: r == null && !_busy, onSubmit: _submit),
       if (r != null) ...[
-        _gap,
+        const SizedBox(height: 8),
         _Feedback(
           correct: r.correct,
           detail: [if (!r.correct) '正确答案：${r.answer}，已记入错题本', ?r.analysis].join('\n'),

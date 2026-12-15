@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../models.dart';
+import '../theme.dart';
 import '../widgets.dart';
 import 'exercises.dart';
 
@@ -55,21 +56,31 @@ class _ReviewScreenState extends State<ReviewScreen> {
           if (!snap.hasData) return const Center(child: CircularProgressIndicator());
           final words = snap.data!;
           if (_pos >= words.length) {
-            return Center(
-              child: Column(mainAxisSize: MainAxisSize.min, children: [
-                const Icon(Icons.task_alt, size: 80, color: Colors.green),
-                const SizedBox(height: 12),
-                Text(words.isEmpty ? '今天没有要复习的词' : '复习完成！答对 $_correct/${words.length}',
-                    style: Theme.of(context).textTheme.titleLarge),
-                const SizedBox(height: 24),
+            return CelebrationHero(
+              icon: Icons.task_alt_rounded,
+              iconColor: AppColors.success,
+              haloColor: AppColors.successSoft,
+              title: words.isEmpty ? '今天没有要复习的词' : '复习完成！答对 $_correct/${words.length}',
+              actions: [
                 FilledButton(onPressed: () => Navigator.pop(context), child: const Text('返回')),
-              ]),
+              ],
             );
           }
           final w = words[_pos];
           return Column(children: [
-            LinearProgressIndicator(value: (_pos + 1) / words.length, minHeight: 6),
-            Padding(padding: const EdgeInsets.all(8), child: Text('${_pos + 1}/${words.length}')),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 760),
+                  child: Row(children: [
+                    Expanded(child: RoundedProgressBar(value: (_pos + 1) / words.length, height: 8)),
+                    const SizedBox(width: 12),
+                    StatusPill(label: '${_pos + 1}/${words.length}'),
+                  ]),
+                ),
+              ),
+            ),
             Expanded(
               child: SingleChildScrollView(
                 child: PageBody(child: ChooseStep(key: ValueKey(w.id), word: w, onDone: (ok) => _answer(w, ok))),

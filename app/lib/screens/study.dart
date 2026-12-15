@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../models.dart';
+import '../theme.dart';
 import '../widgets.dart';
 import 'exercises.dart';
 import 'follow.dart';
@@ -83,7 +84,7 @@ class _StudyScreenState extends State<StudyScreen> {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
           content: Text('已接着上次的进度继续（${(r.step * 100 / r.stepCount).round()}%）'),
           duration: const Duration(seconds: 5),
-          action: SnackBarAction(label: '从头开始', onPressed: _restart),
+          action: SnackBarAction(label: '从头开始', textColor: const Color(0xFFFFD166), onPressed: _restart),
         ));
       });
     }
@@ -196,19 +197,65 @@ class _StudyScreenState extends State<StudyScreen> {
   Widget _studying(GroupContent g) {
     final s = _steps[_pos];
     final wordIndex = s.word == null ? null : g.words.indexOf(s.word!) + 1;
-    final phase = s.word != null
-        ? '学词 $wordIndex/${g.words.length} · ${s.label}'
-        : s.label;
+    final phase = s.word != null ? '学词 $wordIndex/${g.words.length} · ${s.label}' : s.label;
+    final wordKinds = s.word == null
+        ? const <_Kind>[]
+        : [
+            _Kind.learn,
+            _Kind.read,
+            _Kind.choose,
+            if (s.word!.syllables.length > 1) _Kind.split,
+            _Kind.spell,
+            _Kind.write,
+          ];
+    final currentWordKindIndex = wordKinds.indexOf(s.kind);
+
     return Column(children: [
-      LinearProgressIndicator(value: (_pos + 1) / _steps.length, minHeight: 6),
-      Padding(
-        padding: const EdgeInsets.symmetric(vertical: 8),
-        child: Text(phase, style: Theme.of(context).textTheme.labelLarge),
+      Container(
+        color: AppColors.canvas,
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 760),
+            child: Column(children: [
+              Row(children: [
+                Expanded(child: RoundedProgressBar(value: (_pos + 1) / _steps.length, height: 8)),
+                const SizedBox(width: 12),
+                Text(
+                  '${_pos + 1}/${_steps.length}',
+                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: AppColors.inkSecondary),
+                ),
+              ]),
+              const SizedBox(height: 10),
+              Row(children: [
+                StatusPill(label: phase),
+                const Spacer(),
+                if (wordKinds.isNotEmpty)
+                  Row(mainAxisSize: MainAxisSize.min, children: [
+                    for (var i = 0; i < wordKinds.length; i++)
+                      Container(
+                        margin: const EdgeInsets.only(left: 4),
+                        width: i == currentWordKindIndex ? 22 : 16,
+                        height: 6,
+                        decoration: BoxDecoration(
+                          color: i < currentWordKindIndex
+                              ? AppColors.success
+                              : i == currentWordKindIndex
+                                  ? AppColors.brand
+                                  : AppColors.border,
+                          borderRadius: BorderRadius.circular(99),
+                        ),
+                      ),
+                  ]),
+              ]),
+            ]),
+          ),
+        ),
       ),
       Expanded(
         child: _finishing
             ? const Center(child: CircularProgressIndicator())
-            : SingleChildScrollView(child: PageBody(child: _stepWidget(s))),
+            : SingleChildScrollView(child: PageBody(padding: const EdgeInsets.fromLTRB(16, 8, 16, 28), child: _stepWidget(s))),
       ),
     ]);
   }
@@ -216,42 +263,57 @@ class _StudyScreenState extends State<StudyScreen> {
   Widget _summary(GroupContent g) {
     final d = _done!;
     final text = Theme.of(context).textTheme;
-    return PageBody(
-      maxWidth: 480,
-      child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        const Icon(Icons.emoji_events, size: 96, color: Colors.amber),
-        const SizedBox(height: 16),
-        Text('今日打卡成功！', style: text.headlineMedium, textAlign: TextAlign.center),
-        const SizedBox(height: 8),
-        Text('学会 ${g.words.length} 个词 · 答对 $_correct/$_answered · 连续打卡 ${d.streak} 天',
-            style: text.titleMedium, textAlign: TextAlign.center),
-        const SizedBox(height: 8),
-        const Text('这些词明天会进入复习，记得回来哦。', textAlign: TextAlign.center),
-        const SizedBox(height: 32),
-        FilledButton(
+    return CelebrationHero(
+      icon: Icons.emoji_events_rounded,
+      iconColor: AppColors.amber,
+      haloColor: AppColors.amberSoft,
+      title: '今日打卡成功！',
+      subtitleWidgets: [
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          decoration: BoxDecoration(
+            color: AppColors.canvas,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: AppColors.border),
+          ),
+          child: Text(
+            '学会 ${g.words.length} 个词 · 答对 $_correct/$_answered · 连续打卡 ${d.streak} 天',
+            style: text.titleMedium,
+            textAlign: TextAlign.center,
+          ),
+        ),
+        const SizedBox(height: 10),
+        Text('这些词明天会进入复习，记得回来哦。', style: text.bodyMedium, textAlign: TextAlign.center),
+      ],
+      actions: [
+        FilledButton.icon(
           onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
             builder: (_) => MatchScreen(unitId: widget.unitId, index: widget.index),
           )),
-          child: const Text('玩本组消消乐'),
+          icon: const Icon(Icons.grid_view_rounded),
+          label: const Text('玩本组消消乐'),
         ),
-        const SizedBox(height: 8),
-        OutlinedButton(
+        const SizedBox(height: 10),
+        OutlinedButton.icon(
           onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
             builder: (_) => HighlightScreen(unitId: widget.unitId, index: widget.index, title: '本组'),
           )),
-          child: const Text('看本组词在课文里'),
+          icon: const Icon(Icons.highlight_rounded, color: AppColors.brand),
+          label: const Text('看本组词在课文里'),
         ),
-        const SizedBox(height: 12),
-        if (d.nextIndex != null)
-          FilledButton(
+        if (d.nextIndex != null) ...[
+          const SizedBox(height: 10),
+          FilledButton.tonalIcon(
             onPressed: () => Navigator.of(context).pushReplacement(MaterialPageRoute<void>(
               builder: (_) => StudyScreen(unitId: widget.unitId, index: d.nextIndex!),
             )),
-            child: Text('继续学第 ${d.nextIndex! + 1} 组'),
+            icon: const Icon(Icons.arrow_forward_rounded),
+            label: Text('继续学第 ${d.nextIndex! + 1} 组'),
           ),
-        const SizedBox(height: 12),
-        OutlinedButton(onPressed: () => Navigator.of(context).pop(), child: const Text('返回')),
-      ]),
+        ],
+        const SizedBox(height: 10),
+        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('返回')),
+      ],
     );
   }
 }

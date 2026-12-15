@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../models.dart';
 import '../practice_rules.dart';
+import '../theme.dart';
 import '../widgets.dart';
 import 'exercises.dart';
 
@@ -29,15 +30,17 @@ class _SaveFailed extends StatelessWidget {
   final VoidCallback onRetry;
 
   @override
-  Widget build(BuildContext context) => PageBody(
-        maxWidth: 480,
-        child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          const Text('结果没有保存', style: TextStyle(fontSize: 22), textAlign: TextAlign.center),
-          const SizedBox(height: 12),
-          const Text('网络没有连上，这一次还不算完成。', textAlign: TextAlign.center),
-          const SizedBox(height: 24),
+  Widget build(BuildContext context) => CelebrationHero(
+        icon: Icons.cloud_off_rounded,
+        iconColor: AppColors.danger,
+        haloColor: AppColors.dangerSoft,
+        title: '结果没有保存',
+        subtitleWidgets: const [
+          Text('网络没有连上，这一次还不算完成。', textAlign: TextAlign.center),
+        ],
+        actions: [
           FilledButton(onPressed: onRetry, child: const Text('重新提交')),
-        ]),
+        ],
       );
 }
 
@@ -49,17 +52,31 @@ class _Done extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
-    return PageBody(
-      maxWidth: 480,
-      child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        const Icon(Icons.emoji_events, size: 72, color: Colors.amber),
-        const SizedBox(height: 16),
-        Text(title, style: text.headlineMedium, textAlign: TextAlign.center),
-        const SizedBox(height: 8),
-        for (final line in lines) Text(line, style: text.titleMedium, textAlign: TextAlign.center),
-        const SizedBox(height: 32),
+    return CelebrationHero(
+      icon: Icons.emoji_events_rounded,
+      iconColor: AppColors.amber,
+      haloColor: AppColors.amberSoft,
+      title: title,
+      subtitleWidgets: [
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          decoration: BoxDecoration(
+            color: AppColors.canvas,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: AppColors.border),
+          ),
+          child: Column(children: [
+            for (final line in lines)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 2),
+                child: Text(line, style: text.titleMedium, textAlign: TextAlign.center),
+              ),
+          ]),
+        ),
+      ],
+      actions: [
         FilledButton(onPressed: () => Navigator.of(context).pop(), child: const Text('返回')),
-      ]),
+      ],
     );
   }
 }
@@ -137,19 +154,32 @@ class _DrillScreenState extends State<DrillScreen> {
           ? _Done(title: '$_title结束', lines: [_accuracy(_correct, widget.words.length)])
           : _failed
               ? _SaveFailed(onRetry: _commit)
-              : SingleChildScrollView(
-              child: PageBody(
-                child: widget.mode == 'spell'
-                    ? WriteStep(key: ValueKey(_i), word: widget.words[_i], onDone: _next)
-                    : ChooseStep(
-                        key: ValueKey(_i),
-                        word: widget.words[_i],
-                        askHeadword: widget.mode == 'cn2en',
-                        allowGiveUp: true,
-                        onDone: _next,
+              : Column(children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                    child: Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 760),
+                        child: RoundedProgressBar(value: (_i + 1) / widget.words.length, height: 8),
                       ),
-              ),
-            ),
+                    ),
+                  ),
+                  Expanded(
+                    child: SingleChildScrollView(
+                      child: PageBody(
+                        child: widget.mode == 'spell'
+                            ? WriteStep(key: ValueKey(_i), word: widget.words[_i], onDone: _next)
+                            : ChooseStep(
+                                key: ValueKey(_i),
+                                word: widget.words[_i],
+                                askHeadword: widget.mode == 'cn2en',
+                                allowGiveUp: true,
+                                onDone: _next,
+                              ),
+                      ),
+                    ),
+                  ),
+                ]),
     );
   }
 }
@@ -223,31 +253,69 @@ class _DictationScreenState extends State<DictationScreen> {
     return Scaffold(
       appBar: AppBar(title: Text('纸笔听写 · ${_i + 1}/${widget.words.length}')),
       body: Column(children: [
-        Expanded(
-          child: PageBody(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              const Text('请在纸上写下听到的单词', style: TextStyle(fontSize: 18), textAlign: TextAlign.center),
-              const SizedBox(height: 24),
-              Align(child: SpeakButton(text: w.headword, size: 48)),
-              const SizedBox(height: 16),
-              if (revealed) ...[
-                Text(w.headword, style: Theme.of(context).textTheme.headlineMedium, textAlign: TextAlign.center),
-                Text(w.meaning, textAlign: TextAlign.center),
-              ],
-            ]),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 760),
+              child: RoundedProgressBar(value: (_i + 1) / widget.words.length, height: 8),
+            ),
           ),
         ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-          child: Wrap(alignment: WrapAlignment.center, spacing: 8, runSpacing: 8, children: [
-            OutlinedButton(onPressed: _i == 0 ? null : () => _go(_i - 1), child: const Text('上一个')),
-            OutlinedButton(onPressed: _speak, child: const Text('没听清')),
-            OutlinedButton(
-              onPressed: revealed ? null : () => setState(() => _unknown.add(w.id)),
-              child: const Text('不会写'),
+        Expanded(
+          child: PageBody(
+            maxWidth: 540,
+            child: Center(
+              child: SurfaceCard(
+                padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 34),
+                child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  const Text(
+                    '请在纸上写下听到的单词',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: AppColors.inkSecondary),
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 26),
+                  Center(
+                    child: Container(
+                      width: 112,
+                      height: 112,
+                      decoration: const BoxDecoration(color: AppColors.brandSoft, shape: BoxShape.circle),
+                      child: Center(child: SpeakButton(text: w.headword, size: 46)),
+                    ),
+                  ),
+                  const SizedBox(height: 22),
+                  if (revealed)
+                    Container(
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: AppColors.amberSoft,
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                      child: Column(children: [
+                        Text(w.headword, style: Theme.of(context).textTheme.headlineMedium, textAlign: TextAlign.center),
+                        const SizedBox(height: 4),
+                        Text(w.meaning, style: Theme.of(context).textTheme.bodyLarge, textAlign: TextAlign.center),
+                      ]),
+                    ),
+                ]),
+              ),
             ),
-            FilledButton(onPressed: last ? _finish : () => _go(_i + 1), child: Text(last ? '完成' : '下一个')),
-          ]),
+          ),
+        ),
+        SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 18),
+            child: Wrap(alignment: WrapAlignment.center, spacing: 10, runSpacing: 10, children: [
+              OutlinedButton(onPressed: _i == 0 ? null : () => _go(_i - 1), child: const Text('上一个')),
+              OutlinedButton.icon(onPressed: _speak, icon: const Icon(Icons.replay_rounded, size: 18), label: const Text('没听清')),
+              OutlinedButton(
+                onPressed: revealed ? null : () => setState(() => _unknown.add(w.id)),
+                child: const Text('不会写'),
+              ),
+              FilledButton(onPressed: last ? _finish : () => _go(_i + 1), child: Text(last ? '完成' : '下一个')),
+            ]),
+          ),
         ),
       ]),
     );
@@ -402,32 +470,82 @@ class _LinkScreenState extends State<LinkScreen> {
         if (_wrong > 0) '点错 $_wrong 次',
       ]));
     }
-    final scheme = Theme.of(context).colorScheme;
+    final urgent = _left <= 10;
     return Scaffold(
       appBar: AppBar(
-        title: Text('连连看 · 剩余 $_left 秒'),
-        actions: [TextButton(onPressed: _hint, child: const Text('提示'))],
+        title: Row(mainAxisSize: MainAxisSize.min, children: [
+          Icon(Icons.timer_outlined, size: 20, color: urgent ? AppColors.danger : AppColors.brandDark),
+          const SizedBox(width: 6),
+          Flexible(
+            child: Text(
+              '连连看 · 剩余 $_left 秒',
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: urgent ? AppColors.danger : AppColors.ink),
+            ),
+          ),
+        ]),
+        actions: [
+          Padding(
+            padding: const EdgeInsets.only(right: 12),
+            child: TextButton.icon(
+              style: TextButton.styleFrom(backgroundColor: AppColors.amberSoft, foregroundColor: AppColors.amberInk),
+              onPressed: _hint,
+              icon: const Icon(Icons.lightbulb_outline_rounded, size: 18),
+              label: const Text('提示'),
+            ),
+          ),
+        ],
       ),
       body: PageBody(
-        child: Wrap(spacing: 8, runSpacing: 8, children: [
-          for (var i = 0; i < _tiles.length; i++)
-            if (!_gone.contains(i))
-              SizedBox(
-                width: 168,
-                height: 64,
-                child: FilledButton.tonal(
-                  style: FilledButton.styleFrom(
-                    backgroundColor: _selected == i
-                        ? scheme.primaryContainer
-                        : _hintId == _tiles[i].wordId
-                            ? scheme.tertiaryContainer
-                            : null,
+        maxWidth: 880,
+        child: SingleChildScrollView(
+          child: Wrap(
+            alignment: WrapAlignment.center,
+            spacing: 10,
+            runSpacing: 10,
+            children: [
+              for (var i = 0; i < _tiles.length; i++)
+                if (!_gone.contains(i))
+                  SizedBox(
+                    width: isTablet(context) ? 176 : 156,
+                    height: 68,
+                    child: FilledButton.tonal(
+                      style: FilledButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        backgroundColor: _selected == i
+                            ? AppColors.brand
+                            : _hintId == _tiles[i].wordId
+                                ? AppColors.amberSoft
+                                : AppColors.surface,
+                        foregroundColor: _selected == i
+                            ? Colors.white
+                            : _hintId == _tiles[i].wordId
+                                ? AppColors.amberInk
+                                : AppColors.ink,
+                        side: BorderSide(
+                          width: _selected == i || _hintId == _tiles[i].wordId ? 1.8 : 1.2,
+                          color: _selected == i
+                              ? AppColors.brandDark
+                              : _hintId == _tiles[i].wordId
+                                  ? AppColors.amber
+                                  : _tiles[i].english
+                                      ? AppColors.brandBorder
+                                      : AppColors.border,
+                        ),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                      ),
+                      onPressed: () => _tap(i),
+                      child: Text(
+                        _tiles[i].label,
+                        textAlign: TextAlign.center,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
                   ),
-                  onPressed: () => _tap(i),
-                  child: Text(_tiles[i].label, textAlign: TextAlign.center, maxLines: 2, overflow: TextOverflow.ellipsis),
-                ),
-              ),
-        ]),
+            ],
+          ),
+        ),
       ),
     );
   }
