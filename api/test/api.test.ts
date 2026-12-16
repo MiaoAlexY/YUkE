@@ -474,6 +474,8 @@ test('按 key 下架不删除，学生端隐藏，试用记录仍能对上', asy
 
   const dropped = structuredClone(sample);
   const removed = dropped.units[0].words.shift()!;
+  // 被拿掉的词是金句目标词。这一则测的是词下架，金句留在完整样本里，避免校验把整次导入拦住。
+  dropped.units[0].quotes = undefined;
   const dropPlan = planImport(db, dropped);
   assert.equal(dropPlan.words.retire, 1);
   assert.equal(dropPlan.words.add, 0);
@@ -575,4 +577,123 @@ test('复习和小组练习的干扰项不含未解锁组', async () => {
       assert.equal(w.headwordChoices.includes(row.headword), false, row.headword);
     }
   }
+});
+
+test('金句闯关：学完一组才能进，三关和降级都标暂定，不解锁、不发学币', async () => {
+  const few: ContentFile = structuredClone(sample);
+  few.units[0].quotes = few.units[0].quotes!.slice(0, 2);
+  assert.ok(validateContent(few).some((e) => e.includes('3–5')));
+  const bare: ContentFile = structuredClone(sample);
+  bare.units[0].quotes![0] = { ...bare.units[0].quotes![0], note: '示例' };
+  assert.ok(validateContent(bare).some((e) => e.includes('原创')));
+  const inflected: ContentFile = structuredClone(sample);
+  delete inflected.units[0].quotes![0].words;
+  assert.ok(validateContent(inflected).some((e) => e.includes('discovered')));
+
+  const { app, db } = setup();
+  const auth = await login(app);
+  const unitId = (await app.inject({ method: 'GET', url: '/api/textbooks', headers: auth })).json()[0].units[0].id;
+  const locked = await app.inject({ method: 'GET', url: `/api/units/${unitId}/quotes`, headers: auth });
+  assert.equal(locked.statusCode, 403);
+
+  await studied(app, auth, unitId);
+  assert.equal((await app.inject({ method: 'POST', url: `/api/units/${unitId}/groups/0/complete`, headers: auth })).statusCode, 200);
+  const opened = await app.inject({ method: 'GET', url: `/api/units/${unitId}/quotes`, headers: auth });
+  assert.equal(opened.statusCode, 200);
+  const body = opened.json();
+  assert.equal(body.provisional, true);
+  assert.equal(body.official, false);
+  assert.match(body.notice, /不是教材原文/);
+  assert.match(body.notice, /暂代/);
+  assert.match(body.unlockNote, /不发学币/);
+  assert.match(body.unlockNote, /模块四/);
+  assert.equal(body.quotes.length, 4);
+  assert.equal(body.progress.length, 0);
+  assert.equal(body.quotes[0].text.includes('[['), true);
+  assert.equal(body.quotes[0].plain.includes('[['), false);
+  assert.match(body.quotes[0].note, /非教材原文/);
+  const modulesBefore = (db.prepare('SELECT COUNT(*) AS n FROM module_progress').get() as { n: number }).n;
+
+  const post = (key: string, payload: Record<string, unknown>) => app.inject({
+    method: 'POST', url: `/api/units/${unitId}/quotes/${key}`, headers: auth, payload,
+  });
+  const q1 = 'sample-u1-q1';
+  const plain = 'She discovered a patient way to improve her memory.';
+  const blanks = ['discovered', 'patient', 'improve', 'memory'];
+
+  const audio = await post(q1, { stage: 'shadow', audio: 'abc', localScore: 90 });
+  assert.equal(audio.statusCode, 400);
+  assert.match(audio.json().error, /不上传/);
+
+  const low = await post(q1, { stage: 'shadow', localScore: 40 });
+  assert.equal(low.statusCode, 200);
+  assert.equal(low.json().advance, false);
+  assert.equal(low.json().outcome, 'retry');
+  assert.equal(low.json().message, '再试一次');
+  assert.equal(low.json().coins, null);
+  assert.equal(low.json().unlocksModule4, false);
+  assert.equal((db.prepare('SELECT COUNT(*) AS n FROM quote_attempt').get() as { n: number }).n, 0);
+
+  const mid = await post(q1, { stage: 'shadow', localScore: 70 });
+  assert.equal(mid.json().outcome, 'choose');
+  assert.equal(mid.json().advance, false);
+  assert.match(mid.json().message, /先过/);
+
+  const skipped = await post(q1, { stage: 'shadow', localScore: 70, midChoice: 'skip' });
+  assert.equal(skipped.json().advance, true);
+  assert.equal(skipped.json().outcome, 'provisional_skip');
+  assert.equal(skipped.json().provisional, true);
+  assert.equal(skipped.json().official, false);
+  assert.equal(skipped.json().coins, null);
+  assert.equal(skipped.json().scoreSource, 'local-energy');
+
+  assert.equal((await post(q1, { stage: 'recite', text: plain })).statusCode, 409);
+
+  const wrongBlank = await post(q1, { stage: 'cloze', blanks: ['discover', 'patient', 'improve', 'memory'] });
+  assert.equal(wrongBlank.json().advance, false);
+  assert.equal(wrongBlank.json().outcome, 'text_wrong');
+  const cloze = await post(q1, { stage: 'cloze', blanks });
+  assert.equal(cloze.json().advance, true);
+  assert.equal(cloze.json().outcome, 'text_ok');
+  assert.match(cloze.json().message, /打字比对/);
+  assert.equal(cloze.json().scoreSource, null);
+
+  const wrongLine = await post(q1, { stage: 'recite', text: 'hello' });
+  assert.equal(wrongLine.json().advance, false);
+  const recited = await post(q1, { stage: 'recite', text: `  ${plain.toUpperCase()} ` });
+  assert.equal(recited.json().advance, true);
+  assert.equal(recited.json().outcome, 'text_ok');
+  assert.match(recited.json().message, /原句打对了/);
+
+  const q2 = 'sample-u1-q2';
+  const high = await post(q2, { stage: 'shadow', localScore: 90 });
+  assert.equal(high.json().outcome, 'provisional_high');
+  assert.match(high.json().message, /通关成功/);
+  assert.match(high.json().message, /不发学币/);
+  assert.equal(high.json().unlocksModule4, false);
+
+  const q3 = 'sample-u1-q3';
+  const degraded = await post(q3, {
+    stage: 'shadow', degraded: true, localScore: 99,
+    blanks: ['curious', 'notice', 'secret', 'journey'],
+  });
+  assert.equal(degraded.json().advance, true);
+  assert.equal(degraded.json().outcome, 'degraded');
+  assert.match(degraded.json().message, /降级完成/);
+  assert.match(degraded.json().message, /暂定/);
+  const row = db.prepare(
+    `SELECT a.outcome, a.degraded, a.provisional FROM quote_attempt a JOIN quote q ON q.id = a.quote_id
+     WHERE q.key = ? AND a.stage = 'shadow'`,
+  ).get(q3) as { outcome: string; degraded: number; provisional: number };
+  assert.equal(row.outcome, 'degraded');
+  assert.equal(row.degraded, 1);
+  assert.equal(row.provisional, 1);
+  assert.equal((db.prepare('SELECT COUNT(*) AS n FROM module_progress').get() as { n: number }).n, modulesBefore);
+
+  const again = (await app.inject({ method: 'GET', url: `/api/units/${unitId}/quotes`, headers: auth })).json();
+  const done = new Set(again.progress.map((p: { key: string; stage: string }) => `${p.key}/${p.stage}`));
+  assert.equal(done.has(`${q1}/shadow`), true);
+  assert.equal(done.has(`${q1}/cloze`), true);
+  assert.equal(done.has(`${q1}/recite`), true);
+  assert.equal(done.has(`${q3}/shadow`), true);
 });

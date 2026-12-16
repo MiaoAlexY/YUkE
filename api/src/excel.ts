@@ -8,7 +8,7 @@
 // 编号列可留空，留空时按顺序自动生成；已有学生使用后，建议保留编号不要改，否则进度和错题可能对不上。
 
 import ExcelJS from 'exceljs';
-import type { ContentFile, PassageInput, QuestionInput, SentenceInput, WordInput } from './content.ts';
+import type { ContentFile, PassageInput, QuestionInput, QuoteInput, SentenceInput, WordInput } from './content.ts';
 import { joinSyllableAudio, locateForm, splitSyllableAudio } from './domain.ts';
 
 const SHEETS = {
@@ -18,6 +18,7 @@ const SHEETS = {
   questions: { name: '真题', columns: ['单元序号', '单词', '题目编号', '题型', '题干', '选项A', '选项B', '选项C', '选项D', '答案', '解析'] },
   passages: { name: '课文', columns: ['单元序号', '课文编号', '课文标题', '说明', '句序', '英文', '中文'] },
   marks: { name: '课文标注', columns: ['单元序号', '课文编号', '句序', '单词', '词形', '起始位置'] },
+  quotes: { name: '金句', columns: ['单元序号', '金句编号', '金句', '翻译', '说明', '目标词'] },
 } as const;
 
 const NOTES: Record<string, string> = {
@@ -35,6 +36,9 @@ const NOTES: Record<string, string> = {
   '中文': '这一句的中文，供对照和遮盖',
   '词形': '这一句里实际写出的样子，如 discovered。不要只填原形，程序不会按原形自动去配',
   '起始位置': '词形在这句英文里的第几个字符，从 1 开始。只出现一次可以留空',
+  '金句编号': '可留空自动生成。学生开始闯关后不要再改',
+  '金句': '用 [[ ]] 标出要抠掉的实际词形，例：She [[discovered]] a way. 不要粘贴未授权的课文原文',
+  '目标词': '与挖空一一对应的单词原形，用 | 分开。和原形一致时可以留空。变形不要指望按原形自动匹配',
 };
 
 // ---------- 导出 ----------
@@ -62,7 +66,12 @@ export async function contentToXlsx(c: ContentFile): Promise<Buffer> {
   const qs = sheet(SHEETS.questions, [9, 16, 24, 8, 50, 14, 14, 14, 14, 10, 40]);
   const ps = sheet(SHEETS.passages, [9, 24, 28, 36, 8, 56, 36]);
   const ms = sheet(SHEETS.marks, [9, 24, 8, 16, 18, 12]);
+  const gs = sheet(SHEETS.quotes, [9, 24, 56, 36, 36, 28]);
   for (const u of c.units) {
+    for (const q of u.quotes ?? []) {
+      const heads = (q.words ?? []).map((key) => u.words.find((w) => w.key === key)?.headword ?? key);
+      gs.addRow([u.seq, q.key, q.text, q.translation, q.note, heads.length ? heads.join('|') : undefined]);
+    }
     for (const p of u.passages ?? []) {
       p.lines.forEach((line, n) => ps.addRow([u.seq, p.key, p.title, n === 0 ? p.note : undefined, n + 1, line.en, line.cn]));
       for (const m of p.marks ?? []) {
@@ -85,7 +94,7 @@ export async function contentToXlsx(c: ContentFile): Promise<Buffer> {
       }
     }
   }
-  for (const s of [ss, qs, ws, ps, ms]) s.eachRow((row) => (row.alignment = { wrapText: true, vertical: 'top' }));
+  for (const s of [ss, qs, ws, ps, ms, gs]) s.eachRow((row) => (row.alignment = { wrapText: true, vertical: 'top' }));
   return Buffer.from(await wb.xlsx.writeBuffer());
 }
 
@@ -348,11 +357,47 @@ export async function xlsxToContent(buf: Buffer): Promise<XlsxParseResult> {
     }
   }
 
+  const quoteDraft = new Map<number, QuoteInput[]>();
+  for (const r of readSheet(wb, SHEETS.quotes, errors, false, ['目标词'])) {
+    const where = `「金句」第 ${r.line} 行`;
+    const seq = Number(r.get('单元序号'));
+    if (!units.has(seq)) {
+      errors.push(`${where}：单元 ${r.get('单元序号')} 在「单词」表中不存在`);
+      continue;
+    }
+    const text = r.get('金句');
+    const translation = r.get('翻译');
+    const note = r.get('说明') || undefined;
+    if (!text || !translation) {
+      errors.push(`${where}：金句和翻译都要填`);
+      continue;
+    }
+    if (!/\[\[.+?\]\]/.test(text)) errors.push(`${where}：须用 [[ ]] 标出要抠掉的词`);
+    const list = quoteDraft.get(seq) ?? [];
+    const key = r.get('金句编号') || `${code}-u${seq}-q${list.length + 1}`;
+    const heads = r.get('目标词').split(/[|｜]/).map((s) => s.trim()).filter(Boolean);
+    const words: string[] = [];
+    let bad = false;
+    for (const head of heads) {
+      const w = wordIndex.get(`${seq}|${head.toLowerCase()}`);
+      if (!w) {
+        errors.push(`${where}：在「单词」表的单元 ${seq} 中找不到单词 ${head}`);
+        bad = true;
+        continue;
+      }
+      words.push(w.key);
+    }
+    if (bad) continue;
+    list.push({ key, text, translation, note, ...(words.length ? { words } : {}) });
+    quoteDraft.set(seq, list);
+  }
+
   const content: ContentFile = {
     textbook: { code, name },
     units: [...units.entries()].sort(([a], [b]) => a - b).map(([seq, u]) => ({
       seq, title: u.title, words: u.words,
       ...(passageDraft.get(seq)?.length ? { passages: passageDraft.get(seq) } : {}),
+      ...(quoteDraft.get(seq)?.length ? { quotes: quoteDraft.get(seq) } : {}),
     })),
   };
   return { content, errors };

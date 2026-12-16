@@ -122,6 +122,14 @@ class Api {
   Future<void> markFollow(int unitId, String key, int seq) =>
       _send('POST', '/api/units/$unitId/follow', {'key': key, 'seq': seq});
 
+  Future<QuoteSet> quotes(int unitId) async =>
+      QuoteSet.fromJson(await _send('GET', '/api/units/$unitId/quotes') as Map<String, dynamic>);
+
+  /// 上报一关的文本或本机暂代分。不要把录音放进 body。
+  Future<QuoteDecision> submitQuote(int unitId, String key, Map<String, Object?> body) async =>
+      QuoteDecision.fromJson(await _send('POST', '/api/units/$unitId/quotes/${Uri.encodeComponent(key)}', body)
+          as Map<String, dynamic>);
+
   /// 保存学到一半的进度。失败只返回 false，不打断学习
   Future<bool> saveProgress(int unitId, int index,
       {required int step, required int stepCount, required int correct, required int answered}) async {

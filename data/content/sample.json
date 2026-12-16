@@ -88,6 +88,36 @@
             { "line": 6, "wordKey": "s1-increase", "form": "increase" }
           ]
         }
+      ],
+      "quotes": [
+        {
+          "key": "sample-u1-q1",
+          "text": "She [[discovered]] a [[patient]] way to [[improve]] her [[memory]].",
+          "translation": "她发现了一种耐心提高记忆的方法。",
+          "note": "原创示例，非教材原文。改编自本仓库示例短文，不是教材原文。",
+          "words": ["s1-discover", "s1-patient", "s1-improve", "s1-memory"]
+        },
+        {
+          "key": "sample-u1-q2",
+          "text": "Daily [[practice]] builds [[wisdom]] and clearer [[grammar]].",
+          "translation": "每天练习能积累智慧，也让语法更清楚。",
+          "note": "原创示例，非教材原文。",
+          "words": ["s1-practice", "s1-wisdom", "s1-grammar"]
+        },
+        {
+          "key": "sample-u1-q3",
+          "text": "A [[curious]] learner will [[notice]] the [[secret]] of a long [[journey]].",
+          "translation": "好奇的学习者会注意到一段漫长旅程里的诀窍。",
+          "note": "原创示例，非教材原文。",
+          "words": ["s1-curious", "s1-notice", "s1-secret", "s1-journey"]
+        },
+        {
+          "key": "sample-u1-q4",
+          "text": "Be [[confident]] when you [[pronounce]] a new word with your [[partner]].",
+          "translation": "和搭档一起给生词发音时，要有自信。",
+          "note": "原创示例，非教材原文。",
+          "words": ["s1-confident", "s1-pronounce", "s1-partner"]
+        }
       ]
     }
   ]

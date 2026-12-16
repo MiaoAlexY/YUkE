@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  addDays, answerMatches, groupRange, groupSizes, joinSyllableAudio, linkTimeLimitSeconds, localDate, locateForm,
-  matchBoards, nextReview, parseBlank, splitSyllableAudio, streak,
+  addDays, answerMatches, groupRange, groupSizes, joinSyllableAudio, judgeQuote, linkTimeLimitSeconds, localDate,
+  locateForm, matchBoards, nextReview, parseBlank, parseQuoteText, quoteBlanksMatch, quotePlain, resolveQuoteWordKeys,
+  splitSyllableAudio, streak,
 } from '../src/domain.ts';
 
 test('分组：53 词按 chunk 与 even 两种口径切分', () => {
@@ -63,6 +64,67 @@ test('课文标注只认实际词形', () => {
   assert.throws(() => locateForm(twice, 'practice'), /起始位置/);
   assert.equal(locateForm(twice, 'practice', 1).start, 0);
   assert.equal(locateForm(twice, 'practice', twice.lastIndexOf('practice') + 1).start, twice.lastIndexOf('practice'));
+});
+
+test('金句挖空可有多处，变形必须点名原形', () => {
+  const text = 'She [[discovered]] a [[patient]] way.';
+  const parsed = parseQuoteText(text);
+  assert.deepEqual(parsed.forms, ['discovered', 'patient']);
+  assert.equal(quotePlain(text), 'She discovered a patient way.');
+  assert.equal(quoteBlanksMatch(parsed.forms, [' Discovered ', 'patient']), true);
+  assert.equal(quoteBlanksMatch(parsed.forms, ['discover', 'patient']), false);
+  const catalog = [
+    { key: 's1-discover', headword: 'discover' },
+    { key: 's1-patient', headword: 'patient' },
+  ];
+  assert.deepEqual(resolveQuoteWordKeys(text, catalog, ['discover', 's1-patient']), ['s1-discover', 's1-patient']);
+  assert.throws(() => resolveQuoteWordKeys(text, catalog), /discovered/);
+  assert.throws(() => parseQuoteText('no blanks'), /目标词/);
+});
+
+test('金句三关：低于 60 再试，60–85 可先过但不算定论，高于 85 是暂代分', () => {
+  const low = judgeQuote({ stage: 'shadow', degraded: false, localScore: 59, textCorrect: null });
+  assert.equal(low.advance, false);
+  assert.equal(low.outcome, 'retry');
+  assert.equal(low.message, '再试一次');
+  assert.equal(low.coins, null);
+  assert.equal(low.unlocksModule4, false);
+  assert.equal(low.official, false);
+
+  const mid = judgeQuote({ stage: 'shadow', degraded: false, localScore: 60, textCorrect: null });
+  assert.equal(mid.advance, false);
+  assert.equal(mid.outcome, 'choose');
+  assert.match(mid.message, /先过/);
+  assert.match(mid.message, /还待确认/);
+
+  const skip = judgeQuote({ stage: 'shadow', degraded: false, localScore: 84, textCorrect: null, midChoice: 'skip' });
+  assert.equal(skip.advance, true);
+  assert.equal(skip.outcome, 'provisional_skip');
+  assert.equal(skip.provisional, true);
+  assert.equal(skip.coins, null);
+
+  const high = judgeQuote({ stage: 'recite', degraded: false, localScore: 85, textCorrect: null });
+  assert.equal(high.advance, true);
+  assert.equal(high.outcome, 'provisional_high');
+  assert.match(high.message, /通关成功/);
+  assert.match(high.message, /不发学币/);
+  assert.equal(high.official, false);
+
+  const typed = judgeQuote({ stage: 'cloze', degraded: false, localScore: 10, textCorrect: true });
+  assert.equal(typed.outcome, 'text_ok');
+  assert.match(typed.message, /打字比对/);
+
+  const wrong = judgeQuote({ stage: 'recite', degraded: false, localScore: 99, textCorrect: false });
+  assert.equal(wrong.advance, false);
+  assert.equal(wrong.outcome, 'text_wrong');
+
+  const degraded = judgeQuote({ stage: 'shadow', degraded: true, localScore: 99, textCorrect: true });
+  assert.equal(degraded.advance, true);
+  assert.equal(degraded.outcome, 'degraded');
+  assert.match(degraded.message, /降级完成/);
+  assert.match(degraded.message, /暂定/);
+  assert.equal(degraded.unlocksModule4, false);
+  assert.equal(degraded.coins, null);
 });
 
 test('消消乐分局固定对数，连连看时限有下限', () => {

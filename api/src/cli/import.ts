@@ -42,4 +42,4 @@ if (plan.needsConfirm && !yes) {
 }
 
 const stats = importContent(db, content);
-console.log(`导入完成：${stats.units} 个单元，${stats.words} 个词，${stats.sentences} 条原句，${stats.questions} 道题，${stats.passages} 篇课文`);
+console.log(`导入完成：${stats.units} 个单元，${stats.words} 个词，${stats.sentences} 条原句，${stats.questions} 道题，${stats.passages} 篇课文，${stats.quotes} 条金句`);

@@ -163,6 +163,33 @@ CREATE TABLE IF NOT EXISTS passage_mark (
 );
 CREATE INDEX IF NOT EXISTS idx_passage_mark ON passage_mark(passage_id, line_seq);
 
+-- 金句闯关。未获教材授权前只导入原创示例。text 用 [[实际词形]] 标出挖空
+CREATE TABLE IF NOT EXISTS quote (
+  id INTEGER PRIMARY KEY,
+  key TEXT NOT NULL UNIQUE,
+  unit_id INTEGER NOT NULL REFERENCES unit(id),
+  seq INTEGER NOT NULL,
+  text TEXT NOT NULL,
+  translation TEXT NOT NULL,
+  note TEXT,
+  words TEXT,                           -- JSON 数组：与挖空对应的词条编号
+  archived INTEGER NOT NULL DEFAULT 0
+);
+
+-- 闯过的一关。只记结果，不存录音。provisional 在厂商确定前恒为 1。degraded 为 1 表示降级完成（暂定）
+CREATE TABLE IF NOT EXISTS quote_attempt (
+  id INTEGER PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
+  quote_id INTEGER NOT NULL REFERENCES quote(id),
+  stage TEXT NOT NULL,                  -- shadow / cloze / recite
+  outcome TEXT NOT NULL,
+  local_score INTEGER,
+  degraded INTEGER NOT NULL DEFAULT 0,
+  provisional INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_quote_attempt_user ON quote_attempt(user_id, quote_id);
+
 -- 当天跟读过的句子。同一句同一天只记一次，供学习计划对照句数目标
 CREATE TABLE IF NOT EXISTS follow_log (
   user_id INTEGER NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
@@ -208,7 +235,7 @@ CREATE TABLE IF NOT EXISTS module_progress (
 
 export type DB = DatabaseSync;
 
-const ARCHIVED_TABLES = ['word', 'sentence', 'question', 'passage'] as const;
+const ARCHIVED_TABLES = ['word', 'sentence', 'question', 'passage', 'quote'] as const;
 
 /** 旧库补 archived。已有行默认 0（仍在用）。表不存在时跳过，方便单测造一张旧表。 */
 export function ensureArchivedColumns(db: DB) {

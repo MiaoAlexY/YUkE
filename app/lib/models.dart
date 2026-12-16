@@ -324,6 +324,54 @@ class CompleteResult {
   factory CompleteResult.fromJson(Map<String, dynamic> j) => CompleteResult(j['streak'] as int, j['nextIndex'] as int?);
 }
 
+class QuoteItem {
+  QuoteItem(this.key, this.seq, this.text, this.plain, this.translation, this.note);
+  final String key, text, plain, translation;
+  final int seq;
+  final String? note;
+  factory QuoteItem.fromJson(Map<String, dynamic> j) => QuoteItem(
+        j['key'] as String, j['seq'] as int, j['text'] as String, j['plain'] as String,
+        j['translation'] as String, j['note'] as String?);
+}
+
+class QuoteProgress {
+  QuoteProgress(this.key, this.stage, this.outcome, this.degraded, this.provisional);
+  final String key, stage, outcome;
+  final bool degraded, provisional;
+  factory QuoteProgress.fromJson(Map<String, dynamic> j) => QuoteProgress(
+        j['key'] as String, j['stage'] as String, j['outcome'] as String,
+        j['degraded'] == true, j['provisional'] == true);
+}
+
+class QuoteSet {
+  QuoteSet(this.notice, this.unlockNote, this.provisional, this.quotes, this.progress);
+  final String notice, unlockNote;
+  final bool provisional;
+  final List<QuoteItem> quotes;
+  final List<QuoteProgress> progress;
+  factory QuoteSet.fromJson(Map<String, dynamic> j) => QuoteSet(
+        j['notice'] as String, j['unlockNote'] as String, j['provisional'] == true,
+        (j['quotes'] as List).map((e) => QuoteItem.fromJson(e as Map<String, dynamic>)).toList(),
+        (j['progress'] as List).map((e) => QuoteProgress.fromJson(e as Map<String, dynamic>)).toList());
+}
+
+class QuoteDecision {
+  QuoteDecision({required this.advance, required this.outcome, required this.provisional, required this.official,
+      required this.unlocksModule4, required this.message, this.localScore});
+  final bool advance, provisional, official, unlocksModule4;
+  final String outcome, message;
+  final int? localScore;
+  factory QuoteDecision.fromJson(Map<String, dynamic> j) => QuoteDecision(
+        advance: j['advance'] as bool,
+        outcome: j['outcome'] as String,
+        provisional: j['provisional'] == true,
+        official: j['official'] == true,
+        unlocksModule4: j['unlocksModule4'] == true,
+        message: j['message'] as String,
+        localScore: j['localScore'] as int?,
+      );
+}
+
 /// 填空与拼写的模糊匹配，与后端规则一致：忽略大小写、首尾空白、多余空格与弯引号差异
 String normalizeAnswer(String s) =>
     s.trim().toLowerCase().replaceAll(RegExp('[‘’]'), "'").replaceAll(RegExp(r'\s+'), ' ');
