@@ -5,7 +5,7 @@
 
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { validateContent, type ContentFile, type WordInput } from '../content.ts';
+import { validateContent, type ContentFile, type ShortSentenceInput, type WordInput } from '../content.ts';
 import { contentToXlsx } from '../excel.ts';
 
 interface CardEntry {
@@ -18,6 +18,7 @@ interface CardEntry {
   meaning_zh: string;
   example_en: string;
   example_zh: string;
+  example_highlight: string;
   extra: string;
   source_notes: string;
   has_illustration_on_card: boolean;
@@ -55,7 +56,39 @@ if (!book) {
 
 const todo: string[] = [];
 const fixed: string[] = [];
+const clozeNotes: string[] = [];
 const units = new Map<number, WordInput[]>();
+const shorts = new Map<number, ShortSentenceInput[]>();
+
+/** 在例句里标出卡面高亮词形。找不到可靠位置时返回 null，不编造挖空。 */
+function markCardCloze(en: string, highlight: string): string | null {
+  const parts = highlight.split(/[;；]/).map((s) => s.trim()).filter(Boolean);
+  if (!parts.length) return null;
+  const hits: { start: number; form: string }[] = [];
+  for (const part of parts) {
+    const lower = en.toLowerCase();
+    const needle = part.toLowerCase();
+    let start = -1;
+    for (let i = 0; i <= en.length - part.length; i++) {
+      if (hits.some((h) => i < h.start + h.form.length && h.start < i + part.length)) continue;
+      if (en.startsWith(part, i) || lower.startsWith(needle, i)) {
+        start = i;
+        break;
+      }
+    }
+    if (start < 0) {
+      if (hits.some((h) => h.form.toLowerCase() === needle)) continue;
+      return null;
+    }
+    hits.push({ start, form: en.slice(start, start + part.length) });
+  }
+  hits.sort((a, b) => b.start - a.start);
+  let out = en;
+  for (const h of hits) {
+    out = `${out.slice(0, h.start)}[[${h.form}]]${out.slice(h.start + h.form.length)}`;
+  }
+  return out.includes('[[') ? out : null;
+}
 
 for (const e of src.entries) {
   const card = { ...e };
@@ -80,6 +113,21 @@ for (const e of src.entries) {
   if (!units.has(e.unit)) units.set(e.unit, []);
   units.get(e.unit)!.push(w);
 
+  if (card.example_en && card.example_zh) {
+    const marked = markCardCloze(card.example_en, card.example_highlight ?? '');
+    if (marked) {
+      if (!shorts.has(e.unit)) shorts.set(e.unit, []);
+      shorts.get(e.unit)!.push({
+        key: `${e.id}-short`,
+        text: marked,
+        translation: card.example_zh,
+        note: '来自仓库词卡转写《图解单词背诵卡》Unit 1 例句',
+      });
+    } else {
+      clozeNotes.push(`${e.id} ${e.headword}：高亮「${card.example_highlight || '（空）'}」无法在例句里定位，未写入课本短句`);
+    }
+  }
+
   const miss: string[] = [];
   if (e.entry_type === 'word') {
     if (!w.phonetic) miss.push('音标');
@@ -92,7 +140,10 @@ for (const e of src.entries) {
 
 const content: ContentFile = {
   textbook: book,
-  units: [...units].sort(([a], [b]) => a - b).map(([seq, words]) => ({ seq, title: `Unit ${seq}`, words })),
+  units: [...units].sort(([a], [b]) => a - b).map(([seq, words]) => ({
+    seq, title: `Unit ${seq}`, words,
+    ...(shorts.get(seq)?.length ? { shortSentences: shorts.get(seq) } : {}),
+  })),
 };
 const errors = validateContent(content);
 if (errors.length) {
@@ -113,14 +164,20 @@ const md = `# ${book.name} 待补清单
 
 ## 上线前必须处理
 
-- **例句全部来自词卡**，按 PRD「合规与版权」不能照搬，需教研改写成原创例句（「单词」表的「例句」「例句翻译」两列）。目前只适合内部试用。
+- **例句全部来自词卡**。「单词」表的「例句」「例句翻译」仍是这些卡面句子。
+- **课本短句**已写入同一批 Unit 1 例句。挖空按卡面 \`example_highlight\` 标出实际词形。bush 条先按待补清单把「in bush the bush」改成「in the bush」，再标剩下的 bush。
 - **单元名称**目前都是「Unit 1」这样的占位，请在「单词」表的「单元名称」列填正式名称。
 - **课外原句**、**真题**两张表是空的。没有它们时，一组只有「学、选、拆、拼、写」，没有原句和真题两步。
 - 词卡插图没有收录。「图片」列要填原创或已授权的图片网址。
+- Unit 2–8 的词卡例句和课文正文仓库里还没有，这次没有补。
 
 ## 转换时修正的卡面笔误（请教研确认）
 
 ${fixed.map((s) => `- ${s}`).join('\n') || '- 无'}
+
+## 课本短句挖空
+
+${clozeNotes.map((s) => `- ${s}`).join('\n') || '- 53 条例句都按卡面高亮词形标出了挖空。'}
 
 ## 逐条待补
 

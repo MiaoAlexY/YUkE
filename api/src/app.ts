@@ -448,7 +448,7 @@ export function buildApp(db: DB, cfg: Config = defaultConfig, now: () => Date = 
 
   // 课本短句练习。与课文听读、课外原句、金句闯关分开。
   // 入口暂定与课文听读相同：进入单元即可练，不要求先学完一组。是否改口径还待确认。
-  const shortNotice = '这些短句是原创示例，不是教材原文。听写用系统朗读，答案写在屏幕上。这不是词表里的纸笔听写，也不是金句闯关。';
+  const shortNotice = '短句来自当前导入的内容。听写用系统朗读，答案写在屏幕上。这不是词表里的纸笔听写，也不是金句闯关。';
   const shortUnlockNote = '入口暂定与课文听读相同：打开单元就能练，不要求先学完一组。是否改成学完一组后才开放、按单元还是按组出题，都还待确认。这里按单元出题。';
 
   app.get('/api/units/:unitId/short-sentences', async (req) => {

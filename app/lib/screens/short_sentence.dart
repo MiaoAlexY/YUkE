@@ -1,5 +1,5 @@
 // 课本短句练习：听写、中译英、挖空。
-// 与课文听读、课外原句、金句闯关、纸笔听写分开。句子来自内容文件，须标明原创或非教材原文。
+// 与课文听读、课外原句、金句闯关、纸笔听写分开。句子来自当前导入的内容文件。
 // 入口暂定与课文听读相同：打开单元即可练。是否改口径还待确认。
 
 import 'package:material_ui/material_ui.dart';
@@ -178,7 +178,7 @@ class _ShortSentenceScreenState extends State<ShortSentenceScreen> {
       return const PageBody(
         child: SurfaceCard(
           padding: EdgeInsets.all(24),
-          child: Text('这一单元还没有课本短句。未获教材授权前，只使用内容文件里的原创示例，不放教材原文。'),
+          child: Text('这一单元还没有课本短句。请先导入带课本短句的内容。'),
         ),
       );
     }

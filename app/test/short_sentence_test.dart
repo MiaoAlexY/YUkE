@@ -20,7 +20,7 @@ const _translation = '请先听这句短句，再把它写下来。';
 final _posts = <Map<String, dynamic>>[];
 
 Map<String, dynamic> _setBody() => {
-      'notice': '这些短句是原创示例，不是教材原文。这不是词表里的纸笔听写，也不是金句闯关。',
+      'notice': '短句来自当前导入的内容。这不是词表里的纸笔听写，也不是金句闯关。',
       'unlockNote': '入口暂定与课文听读相同。是否改口径还待确认。这里按单元出题。',
       'sentences': [
         {
@@ -113,7 +113,7 @@ void main() {
     expect(find.text('听写'), findsOneWidget);
     expect(find.text('中译英'), findsOneWidget);
     expect(find.text('挖空'), findsOneWidget);
-    expect(find.textContaining('不是教材原文'), findsWidgets);
+    expect(find.textContaining('当前导入的内容'), findsWidgets);
     expect(find.textContaining('还待确认'), findsOneWidget);
   });
 

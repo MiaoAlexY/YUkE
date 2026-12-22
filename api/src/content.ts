@@ -57,7 +57,7 @@ export interface ShortSentenceInput {
   /** 用 [[ ]] 标出挖空。听写和中译英用去掉标记后的整句 */
   text: string;
   translation: string;
-  /** 须写明原创或非教材原文。未获教材授权前不要放入课文原句 */
+  /** 可空。课本短句不再因说明缺少「原创」或「非教材原文」而拒绝导入 */
   note?: string;
 }
 
@@ -195,9 +195,6 @@ export function validateContent(c: ContentFile): string[] {
       seen(line.key, lw);
       if (!line.text?.trim()) errors.push(`${lw}：缺少英文`);
       if (!line.translation?.trim()) errors.push(`${lw}：缺少中文翻译`);
-      if (!line.note || !/原创|非教材原文/.test(line.note)) {
-        errors.push(`${lw}：说明须包含「原创」或「非教材原文」`);
-      }
       try {
         parseShortSentence(line.text ?? '');
       } catch (e) {

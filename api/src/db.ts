@@ -163,7 +163,7 @@ CREATE TABLE IF NOT EXISTS passage_mark (
 );
 CREATE INDEX IF NOT EXISTS idx_passage_mark ON passage_mark(passage_id, line_seq);
 
--- 课本短句练习。未获教材授权前只导入原创示例。text 用 [[ ]] 标出挖空，供听写、中译英、挖空共用
+-- 课本短句练习。text 用 [[ ]] 标出挖空，供听写、中译英、挖空共用
 CREATE TABLE IF NOT EXISTS short_sentence (
   id INTEGER PRIMARY KEY,
   key TEXT NOT NULL UNIQUE,
