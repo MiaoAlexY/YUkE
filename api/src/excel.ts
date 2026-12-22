@@ -5,10 +5,11 @@
 //   单词：     单元序号 | 单元名称 | 词条编号 | 单词 | 音标 | 词性 | 释义 | 音节 | 例句 | 例句翻译 | 图片
 //   课外原句： 单元序号 | 单词 | 原句编号 | 原句 | 翻译 | AI讲解 | 审核状态
 //   真题：     单元序号 | 单词 | 题目编号 | 题型 | 题干 | 选项A | 选项B | 选项C | 选项D | 答案 | 解析
+//   课文、课文标注、金句、课本短句：可选。没有这些表的旧 Excel 仍可导入
 // 编号列可留空，留空时按顺序自动生成；已有学生使用后，建议保留编号不要改，否则进度和错题可能对不上。
 
 import ExcelJS from 'exceljs';
-import type { ContentFile, PassageInput, QuestionInput, QuoteInput, SentenceInput, WordInput } from './content.ts';
+import type { ContentFile, PassageInput, QuestionInput, QuoteInput, SentenceInput, ShortSentenceInput, WordInput } from './content.ts';
 import { joinSyllableAudio, locateForm, splitSyllableAudio } from './domain.ts';
 
 const SHEETS = {
@@ -19,6 +20,7 @@ const SHEETS = {
   passages: { name: '课文', columns: ['单元序号', '课文编号', '课文标题', '说明', '句序', '英文', '中文'] },
   marks: { name: '课文标注', columns: ['单元序号', '课文编号', '句序', '单词', '词形', '起始位置'] },
   quotes: { name: '金句', columns: ['单元序号', '金句编号', '金句', '翻译', '说明', '目标词'] },
+  shorts: { name: '课本短句', columns: ['单元序号', '短句编号', '英文', '中文', '说明'] },
 } as const;
 
 const NOTES: Record<string, string> = {
@@ -39,6 +41,7 @@ const NOTES: Record<string, string> = {
   '金句编号': '可留空自动生成。学生开始闯关后不要再改',
   '金句': '用 [[ ]] 标出要抠掉的实际词形，例：She [[discovered]] a way. 不要粘贴未授权的课文原文',
   '目标词': '与挖空一一对应的单词原形，用 | 分开。和原形一致时可以留空。变形不要指望按原形自动匹配',
+  '短句编号': '可留空自动生成。学生开始练习后不要再改',
 };
 
 // ---------- 导出 ----------
@@ -67,10 +70,14 @@ export async function contentToXlsx(c: ContentFile): Promise<Buffer> {
   const ps = sheet(SHEETS.passages, [9, 24, 28, 36, 8, 56, 36]);
   const ms = sheet(SHEETS.marks, [9, 24, 8, 16, 18, 12]);
   const gs = sheet(SHEETS.quotes, [9, 24, 56, 36, 36, 28]);
+  const ls = sheet(SHEETS.shorts, [9, 24, 56, 36, 36]);
   for (const u of c.units) {
     for (const q of u.quotes ?? []) {
       const heads = (q.words ?? []).map((key) => u.words.find((w) => w.key === key)?.headword ?? key);
       gs.addRow([u.seq, q.key, q.text, q.translation, q.note, heads.length ? heads.join('|') : undefined]);
+    }
+    for (const line of u.shortSentences ?? []) {
+      ls.addRow([u.seq, line.key, line.text, line.translation, line.note]);
     }
     for (const p of u.passages ?? []) {
       p.lines.forEach((line, n) => ps.addRow([u.seq, p.key, p.title, n === 0 ? p.note : undefined, n + 1, line.en, line.cn]));
@@ -94,7 +101,7 @@ export async function contentToXlsx(c: ContentFile): Promise<Buffer> {
       }
     }
   }
-  for (const s of [ss, qs, ws, ps, ms, gs]) s.eachRow((row) => (row.alignment = { wrapText: true, vertical: 'top' }));
+  for (const s of [ss, qs, ws, ps, ms, gs, ls]) s.eachRow((row) => (row.alignment = { wrapText: true, vertical: 'top' }));
   return Buffer.from(await wb.xlsx.writeBuffer());
 }
 
@@ -392,12 +399,35 @@ export async function xlsxToContent(buf: Buffer): Promise<XlsxParseResult> {
     quoteDraft.set(seq, list);
   }
 
+  const shortDraft = new Map<number, ShortSentenceInput[]>();
+  for (const r of readSheet(wb, SHEETS.shorts, errors, false)) {
+    const where = `「课本短句」第 ${r.line} 行`;
+    const seq = Number(r.get('单元序号'));
+    if (!units.has(seq)) {
+      errors.push(`${where}：单元 ${r.get('单元序号')} 在「单词」表中不存在`);
+      continue;
+    }
+    const text = r.get('英文');
+    const translation = r.get('中文');
+    const note = r.get('说明') || undefined;
+    if (!text || !translation) {
+      errors.push(`${where}：英文和中文都要填`);
+      continue;
+    }
+    if (!/\[\[.+?\]\]/.test(text)) errors.push(`${where}：须用 [[ ]] 标出挖空`);
+    const list = shortDraft.get(seq) ?? [];
+    const key = r.get('短句编号') || `${code}-u${seq}-l${list.length + 1}`;
+    list.push({ key, text, translation, note });
+    shortDraft.set(seq, list);
+  }
+
   const content: ContentFile = {
     textbook: { code, name },
     units: [...units.entries()].sort(([a], [b]) => a - b).map(([seq, u]) => ({
       seq, title: u.title, words: u.words,
       ...(passageDraft.get(seq)?.length ? { passages: passageDraft.get(seq) } : {}),
       ...(quoteDraft.get(seq)?.length ? { quotes: quoteDraft.get(seq) } : {}),
+      ...(shortDraft.get(seq)?.length ? { shortSentences: shortDraft.get(seq) } : {}),
     })),
   };
   return { content, errors };

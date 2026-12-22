@@ -372,6 +372,38 @@ class QuoteDecision {
       );
 }
 
+class ShortSentenceItem {
+  ShortSentenceItem(this.key, this.seq, this.text, this.plain, this.translation, this.note);
+  final String key, text, plain, translation;
+  final int seq;
+  final String? note;
+  factory ShortSentenceItem.fromJson(Map<String, dynamic> j) => ShortSentenceItem(
+        j['key'] as String, j['seq'] as int, j['text'] as String, j['plain'] as String,
+        j['translation'] as String, j['note'] as String?);
+}
+
+class ShortSentenceSet {
+  ShortSentenceSet(this.notice, this.unlockNote, this.sentences);
+  final String notice, unlockNote;
+  final List<ShortSentenceItem> sentences;
+  factory ShortSentenceSet.fromJson(Map<String, dynamic> j) => ShortSentenceSet(
+        j['notice'] as String, j['unlockNote'] as String,
+        (j['sentences'] as List).map((e) => ShortSentenceItem.fromJson(e as Map<String, dynamic>)).toList());
+}
+
+class ShortSentenceCheck {
+  ShortSentenceCheck({required this.correct, required this.expected, required this.expectedBlanks, required this.mode});
+  final bool correct;
+  final String expected, mode;
+  final List<String> expectedBlanks;
+  factory ShortSentenceCheck.fromJson(Map<String, dynamic> j) => ShortSentenceCheck(
+        correct: j['correct'] == true,
+        expected: j['expected'] as String,
+        expectedBlanks: (j['expectedBlanks'] as List).cast<String>(),
+        mode: j['mode'] as String,
+      );
+}
+
 /// 填空与拼写的模糊匹配，与后端规则一致：忽略大小写、首尾空白、多余空格与弯引号差异
 String normalizeAnswer(String s) =>
     s.trim().toLowerCase().replaceAll(RegExp('[‘’]'), "'").replaceAll(RegExp(r'\s+'), ' ');

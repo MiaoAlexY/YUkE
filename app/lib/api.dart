@@ -130,6 +130,13 @@ class Api {
       QuoteDecision.fromJson(await _send('POST', '/api/units/$unitId/quotes/${Uri.encodeComponent(key)}', body)
           as Map<String, dynamic>);
 
+  Future<ShortSentenceSet> shortSentences(int unitId) async =>
+      ShortSentenceSet.fromJson(await _send('GET', '/api/units/$unitId/short-sentences') as Map<String, dynamic>);
+
+  Future<ShortSentenceCheck> checkShortSentence(int unitId, String key, Map<String, Object?> body) async =>
+      ShortSentenceCheck.fromJson(
+          await _send('POST', '/api/units/$unitId/short-sentences/${Uri.encodeComponent(key)}', body) as Map<String, dynamic>);
+
   /// 保存学到一半的进度。失败只返回 false，不打断学习
   Future<bool> saveProgress(int unitId, int index,
       {required int step, required int stepCount, required int correct, required int answered}) async {

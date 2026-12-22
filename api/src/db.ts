@@ -163,6 +163,18 @@ CREATE TABLE IF NOT EXISTS passage_mark (
 );
 CREATE INDEX IF NOT EXISTS idx_passage_mark ON passage_mark(passage_id, line_seq);
 
+-- 课本短句练习。未获教材授权前只导入原创示例。text 用 [[ ]] 标出挖空，供听写、中译英、挖空共用
+CREATE TABLE IF NOT EXISTS short_sentence (
+  id INTEGER PRIMARY KEY,
+  key TEXT NOT NULL UNIQUE,
+  unit_id INTEGER NOT NULL REFERENCES unit(id),
+  seq INTEGER NOT NULL,
+  text TEXT NOT NULL,
+  translation TEXT NOT NULL,
+  note TEXT,
+  archived INTEGER NOT NULL DEFAULT 0
+);
+
 -- 金句闯关。未获教材授权前只导入原创示例。text 用 [[实际词形]] 标出挖空
 CREATE TABLE IF NOT EXISTS quote (
   id INTEGER PRIMARY KEY,
@@ -235,7 +247,7 @@ CREATE TABLE IF NOT EXISTS module_progress (
 
 export type DB = DatabaseSync;
 
-const ARCHIVED_TABLES = ['word', 'sentence', 'question', 'passage', 'quote'] as const;
+const ARCHIVED_TABLES = ['word', 'sentence', 'question', 'passage', 'quote', 'short_sentence'] as const;
 
 /** 旧库补 archived。已有行默认 0（仍在用）。表不存在时跳过，方便单测造一张旧表。 */
 export function ensureArchivedColumns(db: DB) {

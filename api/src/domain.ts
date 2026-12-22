@@ -206,6 +206,40 @@ export function quoteBlanksMatch(forms: readonly string[], inputs: readonly stri
   return inputs.length === forms.length && forms.every((form, i) => answerMatches(inputs[i] ?? '', form));
 }
 
+/** 课本短句练习。与金句闯关分开：听写、中译英、挖空。不接语音评测，也不改金句的 60–85 分口径。 */
+export const SHORT_SENTENCE_MODES = ['dictation', 'translate', 'cloze'] as const;
+export type ShortSentenceMode = (typeof SHORT_SENTENCE_MODES)[number];
+
+export function parseShortSentence(text: string): { forms: string[]; pieces: QuotePiece[] } {
+  try {
+    return parseQuoteText(text);
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : '短句无法解析';
+    if (msg.includes('缺少')) throw new Error('短句缺少 [[ ]] 挖空标记');
+    throw e instanceof Error ? e : new Error(msg);
+  }
+}
+
+export function shortSentencePlain(text: string): string {
+  const { forms, pieces } = parseShortSentence(text);
+  return pieces.map((p) => (p.kind === 'text' ? p.text : forms[p.index])).join('');
+}
+
+/** 听写和中译英比对整句；挖空比对各空。沿用大小写、空白和弯引号的模糊匹配。 */
+export function checkShortSentence(input: {
+  mode: ShortSentenceMode;
+  text: string;
+  answerText?: string | null;
+  blanks?: readonly string[] | null;
+}): { correct: boolean; expected: string; expectedBlanks: string[] } {
+  const { forms } = parseShortSentence(input.text);
+  const expected = shortSentencePlain(input.text);
+  if (input.mode === 'cloze') {
+    return { correct: quoteBlanksMatch(forms, input.blanks ?? []), expected, expectedBlanks: forms };
+  }
+  return { correct: answerMatches(input.answerText ?? '', expected), expected, expectedBlanks: forms };
+}
+
 /**
  * 把挖空对上本单元的词。
  * listed 给出时按顺序认词条编号或原形，变形必须写在这里，不按原形自动去配。

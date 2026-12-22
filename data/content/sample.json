@@ -118,6 +118,32 @@
           "note": "原创示例，非教材原文。",
           "words": ["s1-confident", "s1-pronounce", "s1-partner"]
         }
+      ],
+      "shortSentences": [
+        {
+          "key": "sample-u1-l1",
+          "text": "Please [[listen]] to the short sentence, then write it down.",
+          "translation": "请先听这句短句，再把它写下来。",
+          "note": "原创示例，非教材原文。"
+        },
+        {
+          "key": "sample-u1-l2",
+          "text": "Cover the English and [[say]] the meaning in Chinese.",
+          "translation": "盖住英文，用中文把意思说出来。",
+          "note": "原创示例，非教材原文。"
+        },
+        {
+          "key": "sample-u1-l3",
+          "text": "Fill in the [[missing]] part, then check the whole line.",
+          "translation": "先补上缺的部分，再核对整句。",
+          "note": "原创示例，非教材原文。"
+        },
+        {
+          "key": "sample-u1-l4",
+          "text": "A [[clear]] sentence is easier to remember than a long list.",
+          "translation": "一句清楚的话，比一长串更容易记住。",
+          "note": "原创示例，非教材原文。"
+        }
       ]
     }
   ]

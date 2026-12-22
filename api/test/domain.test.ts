@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  addDays, answerMatches, groupRange, groupSizes, joinSyllableAudio, judgeQuote, linkTimeLimitSeconds, localDate,
-  locateForm, matchBoards, nextReview, parseBlank, parseQuoteText, quoteBlanksMatch, quotePlain, resolveQuoteWordKeys,
-  splitSyllableAudio, streak,
+  addDays, answerMatches, checkShortSentence, groupRange, groupSizes, joinSyllableAudio, judgeQuote, linkTimeLimitSeconds, localDate,
+  locateForm, matchBoards, nextReview, parseBlank, parseQuoteText, parseShortSentence, quoteBlanksMatch, quotePlain, resolveQuoteWordKeys,
+  shortSentencePlain, splitSyllableAudio, streak,
 } from '../src/domain.ts';
 
 test('分组：53 词按 chunk 与 even 两种口径切分', () => {
@@ -80,6 +80,25 @@ test('金句挖空可有多处，变形必须点名原形', () => {
   assert.deepEqual(resolveQuoteWordKeys(text, catalog, ['discover', 's1-patient']), ['s1-discover', 's1-patient']);
   assert.throws(() => resolveQuoteWordKeys(text, catalog), /discovered/);
   assert.throws(() => parseQuoteText('no blanks'), /目标词/);
+});
+
+test('课本短句：听写和中译英比对整句，挖空比对各空，大小写不敏感', () => {
+  const text = 'Please [[listen]] to the short sentence.';
+  assert.deepEqual(parseShortSentence(text).forms, ['listen']);
+  assert.equal(shortSentencePlain(text), 'Please listen to the short sentence.');
+  assert.equal(checkShortSentence({
+    mode: 'dictation', text, answerText: '  PLEASE LISTEN TO THE SHORT SENTENCE. ',
+  }).correct, true);
+  assert.equal(checkShortSentence({
+    mode: 'translate', text, answerText: 'please listen to the short sentence.',
+  }).correct, true);
+  assert.equal(checkShortSentence({
+    mode: 'cloze', text, blanks: [' Listen '],
+  }).correct, true);
+  assert.equal(checkShortSentence({
+    mode: 'cloze', text, blanks: ['listens'],
+  }).correct, false);
+  assert.throws(() => parseShortSentence('no blanks'), /挖空/);
 });
 
 test('金句三关：低于 60 再试，60–85 可先过但不算定论，高于 85 是暂代分', () => {

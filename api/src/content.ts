@@ -2,7 +2,7 @@
 // 教研的 Excel / 词卡转写成此格式后导入，格式说明见 data/README.md。
 
 import { tx, type DB } from './db.ts';
-import { joinSyllableAudio, locateForm, parseBlank, resolveQuoteWordKeys, splitSyllableAudio } from './domain.ts';
+import { joinSyllableAudio, locateForm, parseBlank, parseShortSentence, resolveQuoteWordKeys, splitSyllableAudio } from './domain.ts';
 
 export interface SentenceInput {
   key: string;
@@ -52,6 +52,15 @@ export interface QuoteInput {
   words?: string[];
 }
 
+export interface ShortSentenceInput {
+  key: string;
+  /** 用 [[ ]] 标出挖空。听写和中译英用去掉标记后的整句 */
+  text: string;
+  translation: string;
+  /** 须写明原创或非教材原文。未获教材授权前不要放入课文原句 */
+  note?: string;
+}
+
 export interface WordInput {
   key: string;
   headword: string;
@@ -70,7 +79,7 @@ export interface WordInput {
 
 export interface ContentFile {
   textbook: { code: string; name: string };
-  units: { seq: number; title: string; words: WordInput[]; passages?: PassageInput[]; quotes?: QuoteInput[] }[];
+  units: { seq: number; title: string; words: WordInput[]; passages?: PassageInput[]; quotes?: QuoteInput[]; shortSentences?: ShortSentenceInput[] }[];
 }
 
 /** 校验内容文件，返回全部问题（空数组 = 通过），相当于导入校验报告 */
@@ -181,6 +190,20 @@ export function validateContent(c: ContentFile): string[] {
         errors.push(`${qw}：${e instanceof Error ? e.message : '金句无法解析'}`);
       }
     }
+    for (const line of u.shortSentences ?? []) {
+      const lw = `${uw} 课本短句 ${line.key || ''}`.trim();
+      seen(line.key, lw);
+      if (!line.text?.trim()) errors.push(`${lw}：缺少英文`);
+      if (!line.translation?.trim()) errors.push(`${lw}：缺少中文翻译`);
+      if (!line.note || !/原创|非教材原文/.test(line.note)) {
+        errors.push(`${lw}：说明须包含「原创」或「非教材原文」`);
+      }
+      try {
+        parseShortSentence(line.text ?? '');
+      } catch (e) {
+        errors.push(`${lw}：${e instanceof Error ? e.message : '短句无法解析'}`);
+      }
+    }
   }
   return errors;
 }
@@ -192,6 +215,7 @@ export interface ImportStats {
   questions: number;
   passages: number;
   quotes: number;
+  shortSentences: number;
 }
 
 export interface KindDiff {
@@ -209,6 +233,7 @@ export interface ImportPlan {
   questions: KindDiff;
   passages: KindDiff;
   quotes: KindDiff;
+  shortSentences: KindDiff;
   /** 有下架或新增时，管理页和命令行须显式确认后才写入 */
   needsConfirm: boolean;
   message: string;
@@ -220,6 +245,7 @@ interface ContentKeys {
   questions: Set<string>;
   passages: Set<string>;
   quotes: Set<string>;
+  shortSentences: Set<string>;
 }
 
 function contentKeys(c: ContentFile): ContentKeys {
@@ -228,6 +254,7 @@ function contentKeys(c: ContentFile): ContentKeys {
   const questions = new Set<string>();
   const passages = new Set<string>();
   const quotes = new Set<string>();
+  const shortSentences = new Set<string>();
   for (const u of c.units ?? []) {
     for (const w of u.words ?? []) {
       if (w.key) words.add(w.key);
@@ -236,8 +263,9 @@ function contentKeys(c: ContentFile): ContentKeys {
     }
     for (const p of u.passages ?? []) if (p.key) passages.add(p.key);
     for (const q of u.quotes ?? []) if (q.key) quotes.add(q.key);
+    for (const line of u.shortSentences ?? []) if (line.key) shortSentences.add(line.key);
   }
-  return { words, sentences, questions, passages, quotes };
+  return { words, sentences, questions, passages, quotes, shortSentences };
 }
 
 function diffKind(all: Map<string, number>, activeHere: Set<string>, incoming: Set<string>): KindDiff {
@@ -252,13 +280,14 @@ function diffKind(all: Map<string, number>, activeHere: Set<string>, incoming: S
   return { retire, add, restore };
 }
 
-function importMessage(d: { words: KindDiff; sentences: KindDiff; questions: KindDiff; passages: KindDiff; quotes: KindDiff }): string {
+function importMessage(d: { words: KindDiff; sentences: KindDiff; questions: KindDiff; passages: KindDiff; quotes: KindDiff; shortSentences: KindDiff }): string {
   const bits = [
     `下架 ${d.words.retire} 个旧词、新增 ${d.words.add} 个新词`,
     `下架 ${d.sentences.retire} 条旧原句、新增 ${d.sentences.add} 条新原句`,
     `下架 ${d.questions.retire} 道旧真题、新增 ${d.questions.add} 道新真题`,
     `下架 ${d.passages.retire} 篇旧课文、新增 ${d.passages.add} 篇新课文`,
     `下架 ${d.quotes.retire} 条旧金句、新增 ${d.quotes.add} 条新金句`,
+    `下架 ${d.shortSentences.retire} 条旧课本短句、新增 ${d.shortSentences.add} 条新课本短句`,
   ];
   const back = [
     d.words.restore ? `${d.words.restore} 个词` : '',
@@ -266,6 +295,7 @@ function importMessage(d: { words: KindDiff; sentences: KindDiff; questions: Kin
     d.questions.restore ? `${d.questions.restore} 道真题` : '',
     d.passages.restore ? `${d.passages.restore} 篇课文` : '',
     d.quotes.restore ? `${d.quotes.restore} 条金句` : '',
+    d.shortSentences.restore ? `${d.shortSentences.restore} 条课本短句` : '',
   ].filter(Boolean);
   const restore = back.length ? `，并重新上架 ${back.join('、')}` : '';
   return `本次导入将${bits.join('，')}${restore}，请确认是否继续`;
@@ -299,9 +329,12 @@ export function planImport(db: DB, c: ContentFile): ImportPlan {
   const quotes = diffKind(allOf('quote'), activeOf(
     `SELECT q.key AS key FROM quote q JOIN unit u ON u.id = q.unit_id WHERE u.textbook_id = ? AND q.archived = 0`,
   ), keys.quotes);
-  const needsConfirm = [words, sentences, questions, passages, quotes].some((d) => d.retire > 0 || d.add > 0);
-  const message = importMessage({ words, sentences, questions, passages, quotes });
-  return { words, sentences, questions, passages, quotes, needsConfirm, message };
+  const shortSentences = diffKind(allOf('short_sentence'), activeOf(
+    `SELECT s.key AS key FROM short_sentence s JOIN unit u ON u.id = s.unit_id WHERE u.textbook_id = ? AND s.archived = 0`,
+  ), keys.shortSentences);
+  const needsConfirm = [words, sentences, questions, passages, quotes, shortSentences].some((d) => d.retire > 0 || d.add > 0);
+  const message = importMessage({ words, sentences, questions, passages, quotes, shortSentences });
+  return { words, sentences, questions, passages, quotes, shortSentences, needsConfirm, message };
 }
 
 export function importContent(db: DB, c: ContentFile): ImportStats {
@@ -363,7 +396,12 @@ export function importContent(db: DB, c: ContentFile): ImportStats {
        ON CONFLICT(key) DO UPDATE SET unit_id = excluded.unit_id, seq = excluded.seq, text = excluded.text,
          translation = excluded.translation, note = excluded.note, words = excluded.words, archived = 0`,
     );
-    const stats: ImportStats = { units: 0, words: 0, sentences: 0, questions: 0, passages: 0, quotes: 0 };
+    const upShort = db.prepare(
+      `INSERT INTO short_sentence (key, unit_id, seq, text, translation, note, archived) VALUES (?, ?, ?, ?, ?, ?, 0)
+       ON CONFLICT(key) DO UPDATE SET unit_id = excluded.unit_id, seq = excluded.seq, text = excluded.text,
+         translation = excluded.translation, note = excluded.note, archived = 0`,
+    );
+    const stats: ImportStats = { units: 0, words: 0, sentences: 0, questions: 0, passages: 0, quotes: 0, shortSentences: 0 };
     const keys = contentKeys(c);
     db.exec('CREATE TEMP TABLE IF NOT EXISTS import_keys (kind TEXT, key TEXT, PRIMARY KEY (kind, key))');
     db.exec('DELETE FROM import_keys');
@@ -411,6 +449,10 @@ export function importContent(db: DB, c: ContentFile): ImportStats {
         upQuote.run(q.key, unit.id, i + 1, q.text, q.translation, q.note ?? null, JSON.stringify(wordKeys));
         stats.quotes++;
       });
+      (u.shortSentences ?? []).forEach((line, i) => {
+        upShort.run(line.key, unit.id, i + 1, line.text, line.translation, line.note ?? null);
+        stats.shortSentences++;
+      });
     }
     // 文件里没有的 key 只下架，不删除，学生进度和外键都留着
     const archive = (table: string, kind: string, scope: string) => {
@@ -426,6 +468,7 @@ export function importContent(db: DB, c: ContentFile): ImportStats {
       'word_id IN (SELECT w.id FROM word w JOIN unit u ON u.id = w.unit_id WHERE u.textbook_id = ?)');
     archive('passage', 'passages', 'unit_id IN (SELECT id FROM unit WHERE textbook_id = ?)');
     archive('quote', 'quotes', 'unit_id IN (SELECT id FROM unit WHERE textbook_id = ?)');
+    archive('short_sentence', 'shortSentences', 'unit_id IN (SELECT id FROM unit WHERE textbook_id = ?)');
     return stats;
   });
 }
@@ -442,6 +485,7 @@ export function exportContent(db: DB, code: string): ContentFile | null {
   const sentencesOf = db.prepare('SELECT * FROM sentence WHERE word_id = ? AND archived = 0 ORDER BY id');
   const questionsOf = db.prepare('SELECT * FROM question WHERE word_id = ? AND archived = 0 ORDER BY id');
   const quotesOf = db.prepare('SELECT * FROM quote WHERE unit_id = ? AND archived = 0 ORDER BY seq, id');
+  const shortsOf = db.prepare('SELECT * FROM short_sentence WHERE unit_id = ? AND archived = 0 ORDER BY seq, id');
   const passagesOf = db.prepare('SELECT * FROM passage WHERE unit_id = ? AND archived = 0 ORDER BY seq, id');
   const linesOf = db.prepare('SELECT seq, en, cn FROM passage_line WHERE passage_id = ? ORDER BY seq, id');
   const marksOf = db.prepare(
@@ -481,11 +525,18 @@ export function exportContent(db: DB, code: string): ContentFile | null {
         note: opt(q.note as string | null),
         words: q.words ? (JSON.parse(String(q.words)) as string[]) : undefined,
       }));
+      const shortSentences = (shortsOf.all(u.id) as Record<string, string | number | null>[]).map((line) => ({
+        key: String(line.key),
+        text: String(line.text),
+        translation: String(line.translation),
+        note: opt(line.note as string | null),
+      }));
       return {
       seq: u.seq,
       title: u.title,
       ...(passages.length ? { passages } : {}),
       ...(quotes.length ? { quotes } : {}),
+      ...(shortSentences.length ? { shortSentences } : {}),
       words: (wordsOf.all(u.id) as Record<string, string | number | null>[]).map((w) => ({
         key: String(w.key), headword: String(w.headword), phonetic: opt(w.phonetic as string | null),
         pos: opt(w.pos as string | null), meaning: String(w.meaning), syllables: opt(w.syllables as string | null),
