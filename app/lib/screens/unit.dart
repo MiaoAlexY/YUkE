@@ -7,6 +7,7 @@ import 'highlight.dart';
 import 'match.dart';
 import 'passage.dart';
 import 'quote.dart';
+import 'short_sentence.dart';
 import 'study.dart';
 import 'wordlist.dart';
 
@@ -59,6 +60,12 @@ class _UnitScreenState extends State<UnitScreen> {
   Future<void> _quotes() async {
     await Navigator.of(context).push(MaterialPageRoute<void>(
       builder: (_) => QuoteScreen(unitId: widget.unitId, title: widget.title),
+    ));
+  }
+
+  Future<void> _shorts() async {
+    await Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => ShortSentenceScreen(unitId: widget.unitId, title: widget.title),
     ));
   }
 
@@ -203,6 +210,28 @@ class _UnitScreenState extends State<UnitScreen> {
                     ),
                   ]),
                 ),
+              const SizedBox(height: 16),
+              SurfaceCard(
+                padding: const EdgeInsets.all(16),
+                onTap: _shorts,
+                child: Row(children: [
+                  Container(
+                    width: 44,
+                    height: 44,
+                    decoration: BoxDecoration(color: AppColors.brandSoft, borderRadius: BorderRadius.circular(13)),
+                    child: const Icon(Icons.short_text_rounded, color: AppColors.brandDark),
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text('课本短句练习', style: text.titleMedium),
+                      const SizedBox(height: 4),
+                      Text('听写、中译英、挖空', style: text.bodySmall),
+                    ]),
+                  ),
+                  const Icon(Icons.chevron_right_rounded, color: AppColors.inkMuted),
+                ]),
+              ),
               const SizedBox(height: 20),
               Padding(
                 padding: const EdgeInsets.fromLTRB(4, 0, 4, 10),

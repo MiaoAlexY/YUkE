@@ -697,3 +697,73 @@ test('金句闯关：学完一组才能进，三关和降级都标暂定，不�
   assert.equal(done.has(`${q1}/recite`), true);
   assert.equal(done.has(`${q3}/shadow`), true);
 });
+
+test('课本短句：打开单元就能练，三种练法都按模糊匹配，旧文件没有这批句子也能导入', async () => {
+  const bare: ContentFile = structuredClone(sample);
+  bare.units[0].shortSentences![0] = { ...bare.units[0].shortSentences![0], note: '示例' };
+  assert.deepEqual(validateContent(bare), []);
+  const noNote: ContentFile = structuredClone(sample);
+  delete noNote.units[0].shortSentences![0].note;
+  assert.deepEqual(validateContent(noNote), []);
+  const passageBare: ContentFile = structuredClone(sample);
+  passageBare.units[0].passages![0] = { ...passageBare.units[0].passages![0], note: '示例' };
+  assert.ok(validateContent(passageBare).some((e) => e.includes('原创')));
+  const quoteBare: ContentFile = structuredClone(sample);
+  quoteBare.units[0].quotes![0] = { ...quoteBare.units[0].quotes![0], note: '示例' };
+  assert.ok(validateContent(quoteBare).some((e) => e.includes('原创')));
+  const noBlank: ContentFile = structuredClone(sample);
+  noBlank.units[0].shortSentences![0] = { ...noBlank.units[0].shortSentences![0], text: 'Please listen.' };
+  assert.ok(validateContent(noBlank).some((e) => e.includes('挖空')));
+
+  const old: ContentFile = structuredClone(sample);
+  old.units[0].shortSentences = undefined;
+  assert.deepEqual(validateContent(old), []);
+
+  const { app } = setup();
+  const auth = await login(app);
+  const unitId = (await app.inject({ method: 'GET', url: '/api/textbooks', headers: auth })).json()[0].units[0].id;
+  const opened = await app.inject({ method: 'GET', url: `/api/units/${unitId}/short-sentences`, headers: auth });
+  assert.equal(opened.statusCode, 200);
+  const body = opened.json();
+  assert.match(body.notice, /当前导入的内容/);
+  assert.match(body.notice, /纸笔听写/);
+  assert.match(body.unlockNote, /还待确认/);
+  assert.equal(body.sentences.length, 4);
+  assert.equal(body.sentences[0].text.includes('[['), true);
+  assert.equal(body.sentences[0].plain.includes('[['), false);
+  assert.match(body.sentences[0].note, /非教材原文/);
+
+  const key = body.sentences[0].key as string;
+  const plain = body.sentences[0].plain as string;
+  const post = (payload: Record<string, unknown>) => app.inject({
+    method: 'POST', url: `/api/units/${unitId}/short-sentences/${key}`, headers: auth, payload,
+  });
+  const dictation = await post({ mode: 'dictation', text: `  ${plain.toUpperCase()} ` });
+  assert.equal(dictation.statusCode, 200);
+  assert.equal(dictation.json().correct, true);
+  const translate = await post({ mode: 'translate', text: plain.toLowerCase() });
+  assert.equal(translate.json().correct, true);
+  const cloze = await post({ mode: 'cloze', blanks: ['Listen'] });
+  assert.equal(cloze.json().correct, true);
+  const wrong = await post({ mode: 'dictation', text: 'hello' });
+  assert.equal(wrong.json().correct, false);
+  assert.equal(wrong.json().expected, plain);
+  assert.equal((await post({ mode: 'spell', text: plain })).statusCode, 400);
+
+  const quotes = await app.inject({ method: 'GET', url: `/api/units/${unitId}/quotes`, headers: auth });
+  assert.equal(quotes.statusCode, 403);
+  const passages = await app.inject({ method: 'GET', url: `/api/units/${unitId}/passages`, headers: auth });
+  assert.equal(passages.statusCode, 200);
+});
+
+test('重新导入去掉课本短句后只下架', async () => {
+  const db = openDb(':memory:');
+  importContent(db, sample);
+  assert.equal((db.prepare('SELECT COUNT(*) AS n FROM short_sentence').get() as { n: number }).n, 4);
+  const stripped: ContentFile = { ...sample, units: sample.units.map((u) => ({ ...u, shortSentences: undefined })) };
+  const plan = planImport(db, stripped);
+  assert.match(plan.message, /下架 4 条旧课本短句、新增 0 条新课本短句/);
+  importContent(db, stripped);
+  assert.equal((db.prepare('SELECT COUNT(*) AS n FROM short_sentence').get() as { n: number }).n, 4);
+  assert.equal((db.prepare('SELECT archived FROM short_sentence').get() as { archived: number }).archived, 1);
+});

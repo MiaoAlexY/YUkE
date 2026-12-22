@@ -12,8 +12,9 @@ import { config as defaultConfig } from './config.ts';
 import { registerAdmin } from './admin.ts';
 import { KIND_LABEL } from './report.ts';
 import {
-  answerMatches, firstReview, groupRange, groupSizes, judgeQuote, localDate, nextReview, parseBlank, parseQuoteText,
-  PRACTICE_LABEL, QUOTE_STAGES, quoteBlanksMatch, quotePlain, streak, type QuoteStage,
+  answerMatches, checkShortSentence, firstReview, groupRange, groupSizes, judgeQuote, localDate, nextReview, parseBlank, parseQuoteText,
+  PRACTICE_LABEL, QUOTE_STAGES, quoteBlanksMatch, quotePlain, SHORT_SENTENCE_MODES, shortSentencePlain, streak,
+  type QuoteStage, type ShortSentenceMode,
 } from './domain.ts';
 
 type Config = typeof defaultConfig;
@@ -442,6 +443,60 @@ export function buildApp(db: DB, cfg: Config = defaultConfig, now: () => Date = 
       ...decision,
       localScore: scored ? localScore : null,
       scoreSource: scored ? 'local-energy' : null,
+    };
+  });
+
+  // 课本短句练习。与课文听读、课外原句、金句闯关分开。
+  // 入口暂定与课文听读相同：进入单元即可练，不要求先学完一组。是否改口径还待确认。
+  const shortNotice = '短句来自当前导入的内容。听写用系统朗读，答案写在屏幕上。这不是词表里的纸笔听写，也不是金句闯关。';
+  const shortUnlockNote = '入口暂定与课文听读相同：打开单元就能练，不要求先学完一组。是否改成学完一组后才开放、按单元还是按组出题，都还待确认。这里按单元出题。';
+
+  app.get('/api/units/:unitId/short-sentences', async (req) => {
+    auth(req);
+    const unit = requireUnit(intParam((req.params as { unitId: string }).unitId, 'unitId'));
+    const rows = db.prepare(
+      'SELECT key, seq, text, translation, note FROM short_sentence WHERE unit_id = ? AND archived = 0 ORDER BY seq, id',
+    ).all(unit.id) as { key: string; seq: number; text: string; translation: string; note: string | null }[];
+    return {
+      unit: { id: unit.id, seq: unit.seq, title: unit.title },
+      notice: shortNotice,
+      unlockNote: shortUnlockNote,
+      sentences: rows.map((line) => ({
+        key: line.key, seq: line.seq, text: line.text, plain: shortSentencePlain(line.text),
+        translation: line.translation, note: line.note,
+      })),
+    };
+  });
+
+  app.post('/api/units/:unitId/short-sentences/:key', async (req) => {
+    auth(req);
+    const params = req.params as { unitId: string; key: string };
+    const unit = requireUnit(intParam(params.unitId, 'unitId'));
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const mode = body.mode;
+    if (!SHORT_SENTENCE_MODES.includes(mode as ShortSentenceMode)) throw new HttpError(400, '练习方式不正确');
+    const line = db.prepare(
+      'SELECT text FROM short_sentence WHERE key = ? AND unit_id = ? AND archived = 0',
+    ).get(params.key, unit.id) as { text: string } | undefined;
+    if (!line) throw new HttpError(404, '短句不存在');
+    let answerText: string | null = null;
+    if (body.text != null) {
+      if (typeof body.text !== 'string') throw new HttpError(400, '答案须为文本');
+      answerText = body.text;
+    }
+    let blanks: string[] | null = null;
+    if (body.blanks != null) {
+      if (!Array.isArray(body.blanks) || body.blanks.some((x) => typeof x !== 'string')) throw new HttpError(400, '填空须为字符串数组');
+      blanks = body.blanks;
+    }
+    const checked = checkShortSentence({
+      mode: mode as ShortSentenceMode, text: line.text, answerText, blanks,
+    });
+    return {
+      correct: checked.correct,
+      expected: checked.expected,
+      expectedBlanks: checked.expectedBlanks,
+      mode,
     };
   });
 

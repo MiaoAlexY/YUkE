@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import ExcelJS from 'exceljs';
 import { buildApp } from '../src/app.ts';
-import { importContent, type ContentFile } from '../src/content.ts';
+import { importContent, validateContent, type ContentFile } from '../src/content.ts';
 import { config } from '../src/config.ts';
 import { openDb } from '../src/db.ts';
 import { contentToXlsx, xlsxToContent } from '../src/excel.ts';
@@ -260,5 +260,39 @@ test('金句表能随模板往返，没有这张表的旧 Excel 仍能读单词'
   const oldBook = await xlsxToContent(Buffer.from(await wb.xlsx.writeBuffer()));
   assert.deepEqual(oldBook.errors, []);
   assert.equal(oldBook.content!.units[0].quotes, undefined);
+  assert.ok(oldBook.content!.units[0].words.length > 0);
+});
+
+test('pep-g9a 词卡例句写入课本短句，说明不必含原创字样', async () => {
+  const buf = readFileSync(new URL('../../data/content/pep-g9a.xlsx', import.meta.url));
+  const parsed = await xlsxToContent(buf);
+  assert.deepEqual(parsed.errors, []);
+  const lines = parsed.content!.units[0].shortSentences!;
+  assert.equal(lines.length, 53);
+  assert.equal(lines[0].text, 'The rain [[brought about]] the growth of the plants.');
+  assert.equal(lines[0].translation, '这场雨带来了植物的生长。');
+  assert.equal(lines[7].text, 'A bird is hiding in the [[bush]].');
+  assert.equal(lines[37].text, 'Learning English will become [[easier]] with practice.');
+  assert.ok(lines.every((line) => line.text.includes('[[') && line.translation));
+  assert.deepEqual(validateContent(parsed.content!), []);
+});
+
+test('课本短句表能随模板往返，没有这张表的旧 Excel 仍能读单词', async () => {
+  const parsed = await xlsxToContent(await contentToXlsx(sample));
+  assert.deepEqual(parsed.errors, []);
+  const lines = parsed.content!.units[0].shortSentences!;
+  assert.equal(lines.length, 4);
+  assert.equal(lines[0].text, sample.units[0].shortSentences![0].text);
+  assert.match(lines[0].note ?? '', /非教材原文/);
+
+  const buf = await contentToXlsx(sample);
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(buf as unknown as ArrayBuffer);
+  const sheet = wb.getWorksheet('课本短句');
+  assert.ok(sheet);
+  wb.removeWorksheet(sheet!.id);
+  const oldBook = await xlsxToContent(Buffer.from(await wb.xlsx.writeBuffer()));
+  assert.deepEqual(oldBook.errors, []);
+  assert.equal(oldBook.content!.units[0].shortSentences, undefined);
   assert.ok(oldBook.content!.units[0].words.length > 0);
 });
