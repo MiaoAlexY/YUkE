@@ -1,7 +1,7 @@
 // 词卡转写文件 → 导入用 Excel：npm run cards -- <词库 json>
-//   npm run cards -- ../docs/课屿-词库-新人教版九上-Unit1.json
+//   npm run cards -- ../docs/课屿-词库-新人教版九上.json
 // 输出到 data/content/：<教材代码>.xlsx（可直接导入）和 <教材代码>-待补清单.md（交给教研）。
-// 词条编号沿用词库 id，以后 Unit 2–8 转写好后重跑，已有编号不变，学生进度不受影响。
+// 词条编号沿用词库 id。Unit 1 已有编号保持 pep-g9a-u1-001 这种形式，重跑后学生进度不受影响。
 
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -121,7 +121,7 @@ for (const e of src.entries) {
         key: `${e.id}-short`,
         text: marked,
         translation: card.example_zh,
-        note: '来自仓库词卡转写《图解单词背诵卡》Unit 1 例句',
+        note: `来自仓库词卡转写《图解单词背诵卡》Unit ${e.unit} 例句`,
       });
     } else {
       clozeNotes.push(`${e.id} ${e.headword}：高亮「${card.example_highlight || '（空）'}」无法在例句里定位，未写入课本短句`);
@@ -165,11 +165,11 @@ const md = `# ${book.name} 待补清单
 ## 上线前必须处理
 
 - **例句全部来自词卡**。「单词」表的「例句」「例句翻译」仍是这些卡面句子。
-- **课本短句**已写入同一批 Unit 1 例句。挖空按卡面 \`example_highlight\` 标出实际词形。bush 条先按待补清单把「in bush the bush」改成「in the bush」，再标剩下的 bush。
+- **课本短句**已写入 Unit 1–8 的词卡例句。挖空按卡面 \`example_highlight\` 标出实际词形。bush 条先按待补清单把「in bush the bush」改成「in the bush」，再标剩下的 bush。Unit 2 第 5 页例句没有蓝色高亮，按句中实际词形标空。
 - **单元名称**目前都是「Unit 1」这样的占位，请在「单词」表的「单元名称」列填正式名称。
 - **课外原句**、**真题**两张表是空的。没有它们时，一组只有「学、选、拆、拼、写」，没有原句和真题两步。
 - 词卡插图没有收录。「图片」列要填原创或已授权的图片网址。
-- Unit 2–8 的词卡例句和课文正文仓库里还没有，这次没有补。
+- 课文正文仓库里还没有，这次没有补。
 
 ## 转换时修正的卡面笔误（请教研确认）
 
@@ -177,7 +177,7 @@ ${fixed.map((s) => `- ${s}`).join('\n') || '- 无'}
 
 ## 课本短句挖空
 
-${clozeNotes.map((s) => `- ${s}`).join('\n') || '- 53 条例句都按卡面高亮词形标出了挖空。'}
+${clozeNotes.map((s) => `- ${s}`).join('\n') || `- ${[...shorts.values()].reduce((n, rows) => n + rows.length, 0)} 条例句都按卡面高亮词形标出了挖空。`}
 
 ## 逐条待补
 
