@@ -267,13 +267,21 @@ test('pep-g9a 词卡例句写入课本短句，说明不必含原创字样', asy
   const buf = readFileSync(new URL('../../data/content/pep-g9a.xlsx', import.meta.url));
   const parsed = await xlsxToContent(buf);
   assert.deepEqual(parsed.errors, []);
+  const expected = [53, 76, 56, 64, 74, 45, 61, 57];
+  assert.equal(parsed.content!.units.length, 8);
+  assert.deepEqual(parsed.content!.units.map((unit) => unit.shortSentences?.length ?? 0), expected);
   const lines = parsed.content!.units[0].shortSentences!;
   assert.equal(lines.length, 53);
   assert.equal(lines[0].text, 'The rain [[brought about]] the growth of the plants.');
   assert.equal(lines[0].translation, '这场雨带来了植物的生长。');
   assert.equal(lines[7].text, 'A bird is hiding in the [[bush]].');
   assert.equal(lines[37].text, 'Learning English will become [[easier]] with practice.');
-  assert.ok(lines.every((line) => line.text.includes('[[') && line.translation));
+  assert.equal(parsed.content!.units[1].shortSentences![0].text, 'Her story is [[inspiring]].');
+  assert.equal(parsed.content!.units[2].shortSentences![43].translation, '点击按钮提交份的答案。');
+  const all = parsed.content!.units.flatMap((unit) => unit.shortSentences ?? []);
+  assert.equal(all.length, 486);
+  assert.ok(all.every((line) => line.text.includes('[[') && line.translation));
+  assert.ok(parsed.content!.units.every((unit, i) => (unit.shortSentences ?? []).every((line) => (line.note ?? '').includes(`Unit ${i + 1}`))));
   assert.deepEqual(validateContent(parsed.content!), []);
 });
 
